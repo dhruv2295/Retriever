@@ -66,11 +66,16 @@ class ModelRepository(
     suspend fun sync(b: ModelBuild) {
         if (job?.isActive == true) return
         val (ready, active, inPlace) = withContext(Dispatchers.IO) {
+            download.restore(b)
             Triple(download.ready(b), download.active(b), download.file(b).length() == b.sizeBytes)
         }
         // The state is set before returning, so a caller deciding its next step never queues a second download.
         when {
-            ready -> _state.value = ModelState.Done
+            // Released before Done: Done makes core read the model again, which must not catch it set aside.
+            ready -> {
+                withContext(Dispatchers.IO) { download.release(b) }
+                _state.value = ModelState.Done
+            }
 
             // A running download is tracked, never hashed or deleted under it.
             active != null -> {
@@ -89,8 +94,11 @@ class ModelRepository(
 
     /** Downloads [b], or follows the download of it already queued. */
     fun start(b: ModelBuild) = launchOnce {
-        val running = withContext(Dispatchers.IO) { download.active(b) }
-        if (running == null && withContext(Dispatchers.IO) { download.file(b).length() == b.sizeBytes }) {
+        val (running, inPlace) = withContext(Dispatchers.IO) {
+            download.restore(b)
+            download.active(b) to (download.file(b).length() == b.sizeBytes)
+        }
+        if (running == null && inPlace) {
             verify(b, afterDownload = true)
             return@launchOnce
         }
@@ -176,7 +184,10 @@ class ModelRepository(
     private suspend fun verify(b: ModelBuild, afterDownload: Boolean) {
         _state.value = ModelState.Checking
         if (download.verify(b) { retriever.calibrationBlocker()?.let { throw CalibrationDeferred(it) } }) {
-            withContext(Dispatchers.IO) { download.prune(keep = b) }
+            withContext(Dispatchers.IO) {
+                download.release(b)
+                download.prune(keep = b)
+            }
             retriever.refreshSetUp()
             _state.value = ModelState.Done
             index.indexNow()

@@ -21,6 +21,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.os.StatFs
 import android.os.storage.StorageManager
+import android.util.Log
 import androidx.core.net.toUri
 import app.retriever.core.ModelBuild
 import app.retriever.core.Prefs
@@ -67,7 +68,11 @@ class ModelDownload(private val context: Context, private val modelDir: File) {
     private fun marker(b: ModelBuild): File = File(modelDir, b.fileName + ".sha256")
 
     /** Cheap on purpose: size plus the marker that [verify] wrote. No hashing here. */
-    fun ready(b: ModelBuild): Boolean = file(b).length() == b.sizeBytes && marker(b).let { it.exists() && it.readText().trim() == b.sha256 }
+    @Synchronized
+    fun ready(b: ModelBuild): Boolean {
+        restore(b)
+        return file(b).length() == b.sizeBytes && marker(b).let { it.exists() && it.readText().trim() == b.sha256 }
+    }
 
     /** The model folder's volume; null when it has no UUID, where StatFs stands in. */
     private fun volume(): UUID? = try {
@@ -122,6 +127,51 @@ class ModelDownload(private val context: Context, private val modelDir: File) {
     /** Stops download [id] and drops its partial file. */
     fun remove(id: Long) {
         downloads.remove(id)
+    }
+
+    private fun aside(b: ModelBuild): File = File(modelDir, b.fileName + ".release")
+
+    /**
+     * Android's idle job deletes a finished download the Downloads app doesn't list, file included, a week after it last
+     * changed (AOSP DownloadIdleService.cleanStale). The model's download is one, so a verified model must leave
+     * DownloadManager. Removing an entry deletes its file too: the file steps aside while its entries go.
+     */
+    @Synchronized
+    fun release(b: ModelBuild) {
+        restore(b)
+        val ids = mutableListOf<Long>()
+        val finished = DownloadManager.STATUS_SUCCESSFUL or DownloadManager.STATUS_FAILED
+        try {
+            downloads.query(DownloadManager.Query().setFilterByStatus(finished))?.use { c ->
+                val uri = c.getColumnIndexOrThrow(DownloadManager.COLUMN_URI)
+                val id = c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
+                while (c.moveToNext()) if (c.getString(uri) == b.url) ids += c.getLong(id)
+            }
+        } catch (e: Exception) {
+            Log.w("Retriever", "could not query DownloadManager to release model", e)
+            return
+        }
+        if (ids.isEmpty() || !file(b).renameTo(aside(b))) return
+        try {
+            downloads.remove(*ids.toLongArray())
+        } catch (e: Exception) {
+            Log.w("Retriever", "could not remove model entry from DownloadManager", e)
+        } finally {
+            aside(b).renameTo(file(b))
+        }
+    }
+
+    /** Puts back a model a killed process left aside in [release]; locked, so it never undoes a release under way. */
+    @Synchronized
+    fun restore(b: ModelBuild) {
+        val saved = aside(b)
+        if (!saved.exists()) return
+        val target = file(b)
+        if (!target.exists() || (target.length() != b.sizeBytes && saved.length() == b.sizeBytes)) {
+            saved.renameTo(target)
+        } else if (target.length() == b.sizeBytes) {
+            saved.delete()
+        }
     }
 
     /** The download of [b] still queued or running, e.g. one a killed process started; null if there is none. */
@@ -199,18 +249,21 @@ class ModelDownload(private val context: Context, private val modelDir: File) {
     }
 
     /** Removes the model, its marker and that build's compiled-program caches (named as MediaPipeEmbedder.cache does). */
+    @Synchronized
     fun deleteModel(b: ModelBuild) {
         file(b).delete()
+        aside(b).delete()
         marker(b).delete()
         val mine = Regex(Regex.escape(b.fileName.substringBeforeLast('.')) + "-[A-Za-z]+-vt\\d+-t\\d+")
         File(context.cacheDir, "embed").listFiles()?.filter { mine.matches(it.name) }?.forEach { it.deleteRecursively() }
     }
 
     /** Deletes every other model file, e.g. the NPU build after a fallback or an old unpinned download. */
+    @Synchronized
     fun prune(keep: ModelBuild) {
         modelDir.listFiles()?.forEach {
-            if ((it.name.endsWith(".litertlm") || it.name.endsWith(".sha256")) &&
-                it.name != keep.fileName && it.name != keep.fileName + ".sha256"
+            if ((it.name.endsWith(".litertlm") || it.name.endsWith(".sha256") || it.name.endsWith(".release")) &&
+                it.name != keep.fileName && it.name != keep.fileName + ".sha256" && it.name != keep.fileName + ".release"
             ) {
                 it.delete()
             }

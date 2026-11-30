@@ -2,6 +2,8 @@ package app.retriever.model
 
 import android.app.DownloadManager
 import android.content.Context
+import android.database.Cursor
+import android.database.MatrixCursor
 import android.os.storage.StorageManager
 import androidx.test.core.app.ApplicationProvider
 import app.retriever.core.CalibrationDeferred
@@ -25,6 +27,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowDownloadManager
 import org.robolectric.shadows.ShadowStatFs
 import org.robolectric.shadows.ShadowStorageManager
 import java.io.File
@@ -148,5 +151,61 @@ class ModelDownloadTest {
         touch(File(context.cacheDir, "embed/c1/f"), 11)
         touch(File(context.cacheDir, "embed/c2/f"), 13)
         assertEquals(StorageUsage(135, 7, 24), storageUsage(context, dir, b))
+    }
+
+    /** Finished entries for [releaseUrl], whose remove() deletes [deletedPath] just as Android's DownloadManager does. */
+    @Implements(DownloadManager::class)
+    class ReleaseDownloadShadow : ShadowDownloadManager() {
+        @Implementation override fun query(query: DownloadManager.Query): Cursor = MatrixCursor(
+            arrayOf(DownloadManager.COLUMN_ID, DownloadManager.COLUMN_URI),
+        ).apply {
+            entries.forEach { (id, uri) -> addRow(arrayOf<Any>(id, uri)) }
+        }
+
+        @Implementation override fun remove(vararg ids: Long): Int {
+            removed += ids.toList()
+            deletedPath?.delete()
+            return ids.size
+        }
+
+        companion object {
+            var entries: List<Pair<Long, String>> = emptyList()
+            var removed: MutableList<Long> = mutableListOf()
+            var deletedPath: File? = null
+        }
+    }
+
+    @Config(shadows = [SpaceShadow::class, ReleaseDownloadShadow::class])
+    @Test
+    fun releaseRemovesFinishedEntriesWithoutLosingTheModelFile() {
+        val dl = ModelDownload(context, dir)
+        val b = build("emb_rel.litertlm").copy(sizeBytes = 5, sha256 = "abc")
+        touch(dl.file(b), 5)
+        touch(File(dir, b.fileName + ".sha256")).writeText("abc")
+        ReleaseDownloadShadow.entries = listOf(10L to b.url, 11L to "https://example.com/other.litertlm")
+        ReleaseDownloadShadow.removed = mutableListOf()
+        ReleaseDownloadShadow.deletedPath = dl.file(b)
+
+        dl.release(b)
+
+        assertEquals(listOf(10L), ReleaseDownloadShadow.removed)
+        assertTrue(dl.ready(b))
+        assertFalse(File(dir, b.fileName + ".release").exists())
+    }
+
+    @Test fun readyRestoresModelLeftAsideAndPruneCleansOtherReleases() {
+        val dl = ModelDownload(context, dir)
+        val b = build("emb_restore.litertlm").copy(sizeBytes = 5, sha256 = "abc")
+        val other = build("emb_other.litertlm")
+        touch(File(dir, b.fileName + ".release"), 5)
+        touch(File(dir, b.fileName + ".sha256")).writeText("abc")
+        val staleOther = touch(File(dir, other.fileName + ".release"), 3)
+
+        assertTrue(dl.ready(b))
+        assertTrue(dl.file(b).exists())
+        assertFalse(File(dir, b.fileName + ".release").exists())
+
+        dl.prune(keep = b)
+        assertFalse(staleOther.exists())
     }
 }

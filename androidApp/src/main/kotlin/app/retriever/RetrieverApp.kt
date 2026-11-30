@@ -30,6 +30,7 @@ import app.retriever.di.DemoMode
 import app.retriever.di.appModule
 import app.retriever.indexing.IndexService
 import app.retriever.indexing.Notifications
+import app.retriever.model.ModelRepository
 import app.retriever.model.UpgradeFlow
 import app.retriever.setup.SetupFlow
 import kotlinx.coroutines.CoroutineScope
@@ -111,6 +112,8 @@ class RetrieverApp :
         warmUp = scope.launch {
             // Names and words search with no model, so warming waits only for the store.
             retriever.setup.first { it != null }
+            // Release a finished DownloadManager entry before opening the model file, so warm-up never races with rename.
+            get<ModelRepository>().sync(retriever.requiredBuild.value)
             if (retriever.uiVisible) retriever.warmSearch()
         }
         // The setup is null until start() settles it, which a cold start's first onStart beats.
