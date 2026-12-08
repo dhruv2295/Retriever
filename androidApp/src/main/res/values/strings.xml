@@ -4,4 +4,6 @@
     <string name="language">en</string>
     <string name="shortcut_search_short">Search</string>
     <string name="shortcut_search_long">Search your files</string>
+    <string name="widget_search_hint">Search your files…</string>
+    <string name="widget_description">Search your photos, screenshots, documents and videos on device</string>
 </resources>

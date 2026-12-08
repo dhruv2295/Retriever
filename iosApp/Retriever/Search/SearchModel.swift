@@ -94,6 +94,51 @@ final class SearchModel {
         }
     }
 
+    /// The date chip's ranges, each from the start of a local day up to now.
+    enum DatePreset: String, CaseIterable, Identifiable {
+        case last7Days, last30Days, thisYear
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .last7Days: Words.shared.strings.last7Days
+            case .last30Days: Words.shared.strings.last30Days
+            case .thisYear: Words.shared.strings.thisYear
+            }
+        }
+
+        /// Epoch ms of the range's first moment: today counts as one of the 7 or 30 days.
+        func from(now: Date = .now, calendar: Calendar = .current) -> Int64 {
+            let today = calendar.startOfDay(for: now)
+            let start: Date
+            switch self {
+            case .last7Days: start = calendar.date(byAdding: .day, value: -6, to: today) ?? today
+            case .last30Days: start = calendar.date(byAdding: .day, value: -29, to: today) ?? today
+            case .thisYear: start = calendar.dateInterval(of: .year, for: now)?.start ?? today
+            }
+            return Int64((start.timeIntervalSince1970 * 1000).rounded())
+        }
+    }
+
+    /// What the screen narrows a words search to beside its words, never relaxed by core: a folder and below it, a
+    /// date range, one person, and the order. A search by photo takes none of them.
+    struct Filters: Equatable {
+        var folder: String?
+        var date: DatePreset?
+        var person: Int64?
+        var sort: SearchSort = .relevance
+
+        var any: Bool { folder != nil || date != nil || person != nil || sort != .relevance }
+
+        /// Core's `Question` has no field for these, so they ride in `similarTo`, which a words search leaves empty:
+        /// another filter is another question, and its answer is never shown for this one.
+        var signature: String? {
+            guard any else { return nil }
+            return ["filters", folder ?? "", date?.rawValue ?? "", person.map(String.init) ?? "", sort.name].joined(separator: "|")
+        }
+    }
+
     struct Photo {
         let id = UUID()
         let jpeg: Data
@@ -113,11 +158,12 @@ final class SearchModel {
         var retry = 0
         /// Results asked for; "Show more" raises it for the same question.
         var limit = SearchTiming.shared.LIMIT
+        var filters = Filters()
 
         /// What core's reducer compares; a retry is not part of it, so it keeps the answer it has.
         var question: Question {
             Question(
-                text: query, kind: scope.kind, similarTo: photo?.uuidString, starredOnly: scope == .starred, literal: literal,
+                text: query, kind: scope.kind, similarTo: photo?.uuidString ?? filters.signature, starredOnly: scope == .starred, literal: literal,
                 scope: ids?.map { KotlinLong(value: $0) })
         }
     }
@@ -170,6 +216,8 @@ final class SearchModel {
     /// `loadRecent` has answered, so Home knows whether its chips row shows.
     private(set) var recentLoaded = false
     private(set) var literal = false
+    /// The folder, date, person and order chips; kept when the words are cleared, as the person set them.
+    var filters = Filters()
     /// The demo's files: while set, every search stays inside them.
     var fileIds: [Int64]?
     private var retries = 0
@@ -190,6 +238,7 @@ final class SearchModel {
     var active: Bool { !query.isEmpty || photo != nil }
     var key: Key {
         var k = Key(query: photo == nil ? query : "", scope: scope, photo: photo?.id, literal: literal, ids: fileIds, retry: retries)
+        if photo == nil { k.filters = filters }
         if let more, more.question == k.question { k.limit = more.limit }
         return k
     }
@@ -252,28 +301,35 @@ final class SearchModel {
         }
     }
 
-    /// One core search. A photo search is never scoped: during the short read only the planned files hold vectors.
-    /// ponytail: core's cancellable wrappers take no `scope`, so a scoped words search (first run's try-it only) goes
-    /// through the plain suspend call and can't be cancelled mid-flight; add `scope` to them and this branch goes.
+    /// One core search. A photo search is never scoped or filtered: during the short read only the planned files hold
+    /// vectors, and core matches a photo against every file.
     private func ask(_ key: Key, _ retriever: Retriever, limit: Int32, namesOnly: Bool, photo: Photo? = nil) async throws -> SearchEngine.SearchResult {
         let jpeg = photo?.jpeg
         let kinds = key.scope.kinds
         let starred = key.scope == .starred
-        if let ids = key.ids, jpeg == nil {
-            let scope = ids.map { KotlinLong(value: $0) }
-            return namesOnly
-                ? try await retriever.searchNames(q: key.query, kinds: kinds, limit: limit, onlyStarred: starred, literal: key.literal, scope: scope)
-                : try await retriever.search(q: key.query, kinds: kinds, limit: limit, onlyStarred: starred, literal: key.literal, scope: scope)
-        }
+        let scope = key.ids?.map { KotlinLong(value: $0) }
+        let f = key.filters
+        let from = f.date.map { KotlinLong(value: $0.from()) }
+        let people = f.person.map { Set([KotlinLong(value: $0)]) }
         return try await awaitSearch {
             if namesOnly {
-                retriever.searchNamesCancellable(q: key.query, kinds: kinds, limit: limit, onlyStarred: starred, literal: key.literal, done: $0)
+                retriever.searchNamesFilteredCancellable(
+                    q: key.query, kinds: kinds, limit: limit, onlyStarred: starred, literal: key.literal, scope: scope, folder: f.folder, from: from,
+                    to: nil, personIds: people, sort: f.sort, done: $0)
             } else if let jpeg {
                 retriever.searchImageDataCancellable(jpeg: jpeg, kinds: kinds, limit: limit, onlyStarred: starred, uri: photo?.uri, done: $0)
             } else {
-                retriever.searchCancellable(q: key.query, kinds: kinds, limit: limit, onlyStarred: starred, literal: key.literal, done: $0)
+                retriever.searchFilteredCancellable(
+                    q: key.query, kinds: kinds, limit: limit, onlyStarred: starred, literal: key.literal, scope: scope, folder: f.folder, from: from,
+                    to: nil, personIds: people, sort: f.sort, done: $0)
             }
         }
+    }
+
+    /// Browse's "Search in this folder": later words look only in `folder` and below it.
+    func search(inFolder folder: String) {
+        photo = nil
+        filters.folder = folder
     }
 
     func search(_ key: Key) async {
@@ -473,11 +529,12 @@ final class SearchModel {
     /// Fixed state for screenshots and previews; nothing runs.
     static func fixture(
         text: String = "", scope: Scope = .all, hits: [SearchEngine.Hit]? = nil, strongCount: Int? = nil, extents: [Int64: ReadExtent] = [:],
-        vectorLane: Bool = true, failed: Bool = false, slow: Bool = false, photo: UIImage? = nil, recent: [String] = []
+        vectorLane: Bool = true, failed: Bool = false, slow: Bool = false, photo: UIImage? = nil, recent: [String] = [], filters: Filters = Filters()
     ) -> SearchModel {
         let m = SearchModel(services: nil)
         m.text = text
         m.scope = scope
+        m.filters = filters
         if let photo, let jpeg = photo.jpegData(compressionQuality: 0.8) { m.photo = Photo(jpeg: jpeg, thumb: photo) }
         if let hits {
             let result = SearchEngine.SearchResult(

@@ -1,6 +1,7 @@
 package app.retriever
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
@@ -11,7 +12,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import app.retriever.access.AccessService
 import app.retriever.core.Retriever
@@ -22,6 +26,7 @@ import app.retriever.indexing.Notifications
 import app.retriever.nav.AppNav
 import app.retriever.search.RecentShortcuts
 import app.retriever.ui.RetrieverTheme
+import app.retriever.widget.SearchWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,11 +35,19 @@ import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 
 class MainActivity : ComponentActivity() {
-    internal var statusRequest by androidx.compose.runtime.mutableIntStateOf(0)
+    internal var statusRequest by mutableIntStateOf(0)
         private set
 
     /** A search handed in from outside (a shortcut, `am start --es query`), or Ctrl+F's empty one; the counter lets the same words run again. */
-    internal var searchRequest by androidx.compose.runtime.mutableStateOf<Pair<Int, String>?>(null)
+    internal var searchRequest by mutableStateOf<Pair<Int, String>?>(null)
+        private set
+
+    /** An image shared to Retriever (its address): Search opens with what looks like it. Counted as [searchRequest] is. */
+    internal var photoSearchRequest by mutableStateOf<Pair<Int, String>?>(null)
+        private set
+
+    /** The widget's star: Starred opens. */
+    internal var openStarredRequest by mutableIntStateOf(0)
         private set
     private val retriever: Retriever by inject()
     private val indexer: IndexService by inject()
@@ -53,7 +66,18 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && intent.action == Notifications.OPEN_STATUS) statusRequest++
         Notifications.cancelSample(this)
         if (savedInstanceState == null) take(intent)
-        setContent { RetrieverTheme { AppNav(statusRequest = statusRequest, searchRequest = searchRequest) } }
+        setContent {
+            RetrieverTheme {
+                AppNav(
+                    statusRequest = statusRequest,
+                    searchRequest = searchRequest,
+                    photoSearchRequest = photoSearchRequest,
+                    openStarredRequest = openStarredRequest,
+                )
+            }
+        }
+        // A language picked for the app alone recreates the activity but sends placed widgets nothing.
+        appScope.launch(Dispatchers.Default) { SearchWidgetProvider.refresh(applicationContext) }
     }
 
     override fun onStart() {
@@ -129,5 +153,17 @@ class MainActivity : ComponentActivity() {
             resumeProcessing = true
         }
         intent.getStringExtra(RecentShortcuts.EXTRA)?.trim()?.takeIf { it.isNotEmpty() }?.let { searchRequest = (searchRequest?.first ?: 0) + 1 to it }
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        when (intent.action) {
+            Intent.ACTION_SEND -> if (intent.type?.startsWith("image/") == true) {
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let {
+                    photoSearchRequest = (photoSearchRequest?.first ?: 0) + 1 to it.toString()
+                }
+            }
+
+            SearchWidgetProvider.ACTION_OPEN_SEARCH -> searchRequest = (searchRequest?.first ?: 0) + 1 to ""
+
+            SearchWidgetProvider.ACTION_OPEN_STARRED -> openStarredRequest++
+        }
     }
 }

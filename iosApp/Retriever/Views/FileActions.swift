@@ -284,6 +284,8 @@ struct FileOverflow: View {
 @MainActor @Observable final class FileSelection {
     var active = false
     var uris: Set<String> = []
+    /// The sizes of the files the list shows, by uri, so the title can say how much is picked.
+    var sizes: [String: Int64] = [:]
 
     func start(_ uri: String? = nil) {
         active = true
@@ -299,8 +301,29 @@ struct FileOverflow: View {
         if uris.remove(uri) == nil { uris.insert(uri) }
     }
 
-    /// The count stands in for the screen's own title while picking.
-    func title(_ title: String) -> String { active ? Words.shared.strings.selectedCount(n: Int64(uris.count)) : title }
+    /// Every file the list shows, picked.
+    func selectAll(_ files: [SourceFile]) {
+        active = true
+        uris = Set(files.map(\.uri))
+        for file in files { sizes[file.uri] = file.size }
+    }
+
+    /// Nothing picked, still picking.
+    func deselectAll() { uris = [] }
+
+    /// Whether every file the list shows is picked, so the button offers Deselect all.
+    func allSelected(_ files: [SourceFile]) -> Bool { !files.isEmpty && files.allSatisfy { uris.contains($0.uri) } }
+
+    /// The bytes picked, of the sizes known.
+    var selectedBytes: Int64 { uris.reduce(0) { $0 + max(0, sizes[$1] ?? 0) } }
+
+    /// The count, and how much it adds up to when known, stands in for the screen's own title while picking.
+    func title(_ title: String) -> String {
+        guard active else { return title }
+        let n = Int64(uris.count)
+        let bytes = selectedBytes
+        return bytes > 0 ? Words.shared.strings.selectedCountWithSize(n: n, size: Copy.bytes(bytes)) : Words.shared.strings.selectedCount(n: n)
+    }
 }
 
 extension EnvironmentValues {
@@ -350,6 +373,13 @@ private struct SelectingFiles: ViewModifier {
             .environment(\.fileSelection, selection)
             .toolbar {
                 if selection.active {
+                    ToolbarItem(placement: .topBarLeading) {
+                        if selection.allSelected(files) {
+                            Button(Words.shared.strings.deselectAll) { selection.deselectAll() }
+                        } else {
+                            Button(Words.shared.strings.selectAll) { selection.selectAll(files) }.disabled(files.isEmpty)
+                        }
+                    }
                     ToolbarItem(placement: .topBarTrailing) { Button(Words.shared.strings.done) { selection.end() }.bold() }
                     ToolbarItemGroup(placement: .bottomBar) { bar(chosen) }
                 } else if !files.isEmpty {
@@ -367,6 +397,9 @@ private struct SelectingFiles: ViewModifier {
             .alert(
                 Words.shared.strings.filesWerentDeleted(n: Int64(notDeleted)), isPresented: Binding(get: { notDeleted > 0 }, set: { if !$0 { notDeleted = 0 } })
             ) { Button(Words.shared.strings.ok) {} }
+            .onChange(of: files.map(\.uri), initial: true) {
+                for file in files { selection.sizes[file.uri] = file.size }
+            }
             .onChange(of: settled ? Set(files.map(\.uri)) : nil) { _, shown in
                 guard let shown else { return }
                 if shown.isEmpty { selection.end() } else { selection.uris.formIntersection(shown) }

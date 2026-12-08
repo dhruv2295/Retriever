@@ -20,7 +20,10 @@ CREATE TABLE files (
   reach INTEGER NOT NULL DEFAULT 0,
   -- The duplicate finder's hashes of the file's content; upsertFile clears them when the file changes. Added in 7.sqm.
   quick_hash TEXT,
-  full_hash TEXT
+  full_hash TEXT,
+  -- When the person asked for this file to be read next (ms; 0: never). The pending queries read the highest first.
+  -- Added in 12.sqm.
+  priority INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX files_by_folder ON files(folder);
@@ -91,6 +94,12 @@ CREATE TABLE recent_queries (
   at INTEGER NOT NULL
 );
 
+-- Searches the person saved, newest first; never trimmed, unlike recent_queries. Added in 12.sqm.
+CREATE TABLE saved_searches (
+  phrase TEXT NOT NULL PRIMARY KEY,
+  at INTEGER NOT NULL
+);
+
 -- Keyed by URI with no link to files, so a reset, a model change or a file going away for a while never touches
 -- stars. name, size and modified_at record which file was starred.
 CREATE TABLE starred (
@@ -155,6 +164,34 @@ SELECT folder, COUNT(*) AS n FROM files GROUP BY folder ORDER BY n DESC;
 
 folderCount:
 SELECT COUNT(DISTINCT folder) FROM files;
+
+-- The file explorer's per-folder facts (FolderNode.kt): files, known bytes, the newest change, and how many are media or OTHER.
+folderSummaries:
+SELECT folder, COUNT(*) AS files, CAST(COALESCE(SUM(CASE WHEN size > 0 THEN size END), 0) AS INTEGER) AS knownBytes,
+  MAX(modified_at) AS latestAt,
+  CAST(COALESCE(SUM(CASE WHEN kind IN ('PHOTO', 'SCREENSHOT', 'VIDEO') THEN 1 ELSE 0 END), 0) AS INTEGER) AS mediaFiles,
+  CAST(COALESCE(SUM(CASE WHEN kind = 'OTHER' THEN 1 ELSE 0 END), 0) AS INTEGER) AS otherFiles
+FROM files GROUP BY folder;
+
+fileKindsInFolder:
+SELECT DISTINCT kind FROM files WHERE folder = :folder;
+
+-- As urisInFolder: the files in :folder and below it.
+fileIdsInFolder:
+SELECT id FROM files WHERE folder = :folder OR (folder >= :folder || '/' AND folder < :folder || '0');
+
+-- "Read this next": a file still to read, or given up on (it gets fresh attempts), jumps the queue.
+setFilePriority:
+UPDATE files SET priority = :priority,
+  state = CASE WHEN state = 'SKIPPED' THEN 'PENDING' ELSE state END,
+  attempts = CASE WHEN state = 'SKIPPED' THEN 0 ELSE attempts END
+WHERE uri = :uri AND state != 'INDEXED';
+
+setFolderPriority:
+UPDATE files SET priority = :priority,
+  state = CASE WHEN state = 'SKIPPED' THEN 'PENDING' ELSE state END,
+  attempts = CASE WHEN state = 'SKIPPED' THEN 0 ELSE attempts END
+WHERE (folder = :folder OR (folder >= :folder || '/' AND folder < :folder || '0')) AND state != 'INDEXED';
 
 -- More on your phone: per kind and per folder, over the same rows the reading counts use. A size of 0 or less is
 -- unknown (iOS Photos reports none), never 0 B. Grouped in files_by_kind_time and files_by_folder order, without a sort.
@@ -255,7 +292,7 @@ SELECT COUNT(*) FROM files
 WHERE size IN (SELECT size FROM files WHERE size >= :minSize GROUP BY size HAVING COUNT(*) > 1);
 
 requeue:
-UPDATE files SET state = 'PENDING', attempts = 0 WHERE state = 'INDEXED' AND kind IN ?;
+UPDATE files SET state = 'PENDING', attempts = 0, priority = 0 WHERE state = 'INDEXED' AND kind IN ?;
 
 -- A kind no longer read inside: its text goes, FTS rows first, and its files stay, found by name. Ordinal 0 is a name
 -- vector (no text), which extraction keeps for such a file too.
@@ -269,7 +306,7 @@ clearPartialOfKinds:
 UPDATE files SET partial = 0 WHERE kind IN ?;
 
 retrySkipped:
-UPDATE files SET state = 'PENDING', attempts = 0 WHERE state = 'SKIPPED';
+UPDATE files SET state = 'PENDING', attempts = 0, priority = 0 WHERE state = 'SKIPPED';
 
 skippedFiles:
 SELECT * FROM files WHERE state = 'SKIPPED' AND kind IN :kinds AND reach & 1 = 0
@@ -278,29 +315,34 @@ ORDER BY name COLLATE NOCASE ASC, id LIMIT :limit;
 fileById:
 SELECT * FROM files WHERE id = ?;
 
--- Cheap kinds first (screenshots, documents, PDFs), then photos, then videos (seconds of frames each), newest first, audio last.
+-- Files the person asked for first, latest ask first; then cheap kinds (screenshots, documents, PDFs), then photos, then
+-- videos (seconds of frames each), newest first, audio last.
 pendingFiles:
 SELECT * FROM files WHERE state = 'PENDING'
-ORDER BY CASE kind WHEN 'SCREENSHOT' THEN 0 WHEN 'DOC' THEN 1 WHEN 'PDF' THEN 2 WHEN 'PHOTO' THEN 3 WHEN 'VIDEO' THEN 4 WHEN 'AUDIO' THEN 5 ELSE 6 END, modified_at DESC
+ORDER BY priority DESC, CASE kind WHEN 'SCREENSHOT' THEN 0 WHEN 'DOC' THEN 1 WHEN 'PDF' THEN 2 WHEN 'PHOTO' THEN 3 WHEN 'VIDEO' THEN 4 WHEN 'AUDIO' THEN 5 ELSE 6 END, modified_at DESC
 LIMIT ?;
 
--- Sample mode: the pending files among the newest :n of one kind, read or not, so the sample never grows past n.
+-- Sample mode: the pending files among the newest :n of one kind, read or not, so the sample never grows past n; a file
+-- the person asked for is read too.
 pendingNewestOfKind:
-SELECT * FROM files WHERE state = 'PENDING'
-AND id IN (SELECT id FROM files WHERE kind = :kind ORDER BY modified_at DESC, id LIMIT :n)
-ORDER BY modified_at DESC;
+SELECT * FROM files WHERE state = 'PENDING' AND kind = :kind
+AND (priority > 0 OR id IN (SELECT id FROM files WHERE kind = :kind ORDER BY modified_at DESC, id LIMIT :n))
+ORDER BY priority DESC, modified_at DESC;
 
 pendingIn:
-SELECT * FROM files WHERE state = 'PENDING' AND id IN ?;
+SELECT * FROM files WHERE state = 'PENDING' AND id IN ? ORDER BY priority DESC;
 
 pendingBytesOfKind:
 SELECT COALESCE(SUM(size), 0) FROM files WHERE state = 'PENDING' AND kind = ?;
 
+-- A file read or given up on leaves the front of the queue; one still pending keeps its place.
 setState:
-UPDATE files SET state = ?, attempts = ? WHERE id = ?;
+UPDATE files SET state = :state, attempts = :attempts,
+  priority = CASE WHEN :state = 'PENDING' THEN priority ELSE 0 END
+WHERE id = :id;
 
 setIndexed:
-UPDATE files SET state = 'INDEXED', attempts = ?, partial = ? WHERE id = ?;
+UPDATE files SET state = 'INDEXED', attempts = ?, partial = ?, priority = 0 WHERE id = ?;
 
 partialFiles:
 SELECT id FROM files WHERE id IN ? AND partial = 1;
@@ -420,6 +462,22 @@ SELECT id, file_id, ordinal, locator, text, vector, scale, tail_attempts, conten
 
 chunksByIds:
 SELECT id, file_id, locator, text FROM chunks WHERE id IN ?;
+
+-- Every chunk of a file with what a search inside it compares: its own words, labels and vector (Retriever's
+-- pdfMatchPages and videoMatchMoments).
+fileChunksForSearch:
+SELECT id, ordinal, locator, CASE WHEN content = 1 THEN text ELSE content_text END AS content_text, labels, vector, scale, visual
+FROM chunks WHERE file_id = ? ORDER BY ordinal, id;
+
+-- Similar shots (SimilarPhotos.kt): each photo's first picture vector, newest capture first.
+visualPhotoVectors:
+SELECT f.id, f.uri, f.name, f.folder, f.mime, f.kind, f.size, f.modified_at, f.taken_at, f.full_hash, c.vector, c.scale
+FROM files f JOIN chunks c ON c.id = (
+  SELECT MIN(c2.id) FROM chunks c2 WHERE c2.file_id = f.id AND c2.visual = 1 AND c2.vector IS NOT NULL AND c2.scale IS NOT NULL
+)
+WHERE f.kind IN ('PHOTO', 'SCREENSHOT')
+ORDER BY COALESCE(f.taken_at, f.modified_at) DESC, f.id
+LIMIT :limit;
 
 chunkTextsOfFile:
 SELECT id, ordinal, locator, CASE WHEN content = 1 THEN text ELSE content_text END AS content_text FROM chunks
@@ -544,6 +602,15 @@ DELETE FROM recent_queries WHERE phrase = :phrase;
 
 clearRecentQueries:
 DELETE FROM recent_queries;
+
+savedSearches:
+SELECT phrase FROM saved_searches ORDER BY at DESC;
+
+upsertSavedSearch:
+INSERT OR REPLACE INTO saved_searches (phrase, at) VALUES (?, ?);
+
+deleteSavedSearch:
+DELETE FROM saved_searches WHERE phrase = ?;
 
 star:
 INSERT OR REPLACE INTO starred (uri, starred_at, name, size, modified_at)

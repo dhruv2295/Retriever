@@ -1,6 +1,6 @@
 // Ported from Retriever's Android PdfPageScreen.kt and PlayerScreen.kt (same project): open a file where it
 // matched. Modified for iOS: PDFKit's PDFView at the page with the matched words highlighted, AVPlayerViewController
-// at the moment, a zoomable photo, and Quick Look for everything else.
+// at the moment, a zoomable photo, text documents formatted in RichDocView, and Quick Look for everything else.
 
 import AVFoundation
 import AVKit
@@ -38,7 +38,8 @@ enum ViewerCopy {
 /// A file shown in the app at the place it matched.
 enum Viewing: Hashable {
     case pdf(Place, page: Int?, words: [String])
-    case media(Place, ms: Int64?)
+    /// `query` finds the video's other matching moments; "" opens it without them.
+    case media(Place, ms: Int64?, query: String = "")
     case photos([SourceFile], index: Int)
     case document(Place, locator: String, words: [String])
 }
@@ -78,7 +79,9 @@ func viewing(_ file: SourceFile, locator: String, words: [String], among: [Sourc
     if isFolderPDF(file) {
         return .pdf(place(file, among: among, where: isFolderPDF), page: Locator.shared.pageOf(l: locator)?.intValue, words: words)
     }
-    if isMedia(file) { return .media(place(file, among: among, where: isMedia), ms: Locator.shared.msOf(l: locator)?.int64Value) }
+    if isMedia(file) {
+        return .media(place(file, among: among, where: isMedia), ms: Locator.shared.msOf(l: locator)?.int64Value, query: words.joined(separator: " "))
+    }
     guard isPhoto(file) else { return .document(place(file, among: among, where: isQuickLook), locator: locator, words: words) }
     let photos = among.filter(isPhoto)
     return .photos(photos.contains { $0.uri == file.uri } ? photos : [file], index: photos.firstIndex { $0.uri == file.uri } ?? 0)
@@ -94,7 +97,7 @@ func highlightWords(snippet: String?, query: String?) -> [String] {
 @MainActor @ViewBuilder func viewer(_ v: Viewing) -> some View {
     switch v {
     case .pdf(let place, let page, let words): PDFViewer(place: place, page: page, words: words)
-    case .media(let place, let ms): MediaViewer(place: place, ms: ms)
+    case .media(let place, let ms, let query): MediaViewer(place: place, ms: ms, query: query)
     case .photos(let files, let index): PhotoViewer(files: files, index: index)
     case .document(let place, let locator, let words): DocumentViewer(place: place, locator: locator, words: words)
     }
@@ -137,8 +140,8 @@ extension View {
         modifier(ViewerBar(file: file, detail: detail) { EmptyView() })
     }
 
-    fileprivate func viewerBar(_ file: SourceFile, @ViewBuilder extra: () -> some View) -> some View {
-        modifier(ViewerBar(file: file, extra: extra))
+    fileprivate func viewerBar(_ file: SourceFile, detail: String? = nil, @ViewBuilder extra: () -> some View) -> some View {
+        modifier(ViewerBar(file: file, detail: detail, extra: extra))
     }
 }
 
@@ -183,6 +186,67 @@ private struct Badge: View {
                 .padding(8)
                 .accessibilityElement(children: .combine)
         }
+    }
+}
+
+/// Find in a document: a field that asks as soon as it shows, and Done to put it away.
+struct FindBar: View {
+    let prompt: String
+    @Binding var text: String
+    let submit: () -> Void
+    let done: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField(prompt, text: $text)
+                .textFieldStyle(.roundedBorder)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($focused)
+                .onSubmit(submit)
+            Button(Words.shared.DONE) {
+                focused = false
+                done()
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .onAppear { focused = true }
+    }
+}
+
+/// Which match is showing, of how many, with Previous and Next; "No matches" when Find found none.
+struct MatchBar: View {
+    /// The current match, from 0.
+    let match: Int
+    let total: Int
+    /// Called with -1 or 1.
+    let step: (Int) -> Void
+
+    var body: some View {
+        HStack {
+            if total == 0 {
+                Text(Words.shared.strings.matchCount(n: 0)).font(.footnote.weight(.semibold)).frame(minHeight: 44)
+            } else {
+                Button {
+                    step(-1)
+                } label: {
+                    Label(Words.shared.strings.previousMatch, systemImage: "chevron.up").labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                }
+                Text(Words.shared.strings.matchOf(at: Int32(truncatingIfNeeded: match + 1), total: Int32(truncatingIfNeeded: total)))
+                    .font(.footnote.weight(.semibold)).monospacedDigit()
+                Button {
+                    step(1)
+                } label: {
+                    Label(Words.shared.strings.nextMatch, systemImage: "chevron.down").labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .background(.regularMaterial, in: Capsule())
     }
 }
 
@@ -247,6 +311,12 @@ struct PDFViewer: View {
     }
 }
 
+/// A page to show now: each request is new, so asking for the same page twice still goes there.
+struct PageJump: Equatable {
+    let page: Int
+    let id = UUID()
+}
+
 private struct PDFPane: View {
     let file: SourceFile
     /// The matched page; nil when the PDF was opened without a match.
@@ -255,17 +325,33 @@ private struct PDFPane: View {
     @State private var document: PDFDocument?
     @State private var problem: ViewerProblem?
     @State private var current: Int
+    /// What the pages are matched against: the result's words, then whatever Find in PDF asked for.
+    @State private var query: String
+    /// The words marked on a page reached by a jump.
+    @State private var marks: [String]
+    /// Pages (from 1) that hold `query`, ascending, and which of them is showing.
+    @State private var matched: [Int] = []
+    @State private var match = 0
+    /// Find in PDF asked for `query` (not the result's own words), so its pages are gone to and counted.
+    @State private var asked = false
+    @State private var finding = false
+    @State private var typed = ""
+    @State private var jump: PageJump?
+    @State private var askingPage = false
+    @State private var pageText = ""
     @Environment(AppModel.self) private var model: AppModel?
 
     init(file: SourceFile, page: Int?, words: [String]) {
         (self.file, self.page, self.words) = (file, page, words)
         _current = State(initialValue: page ?? 1)
+        _query = State(initialValue: words.joined(separator: " "))
+        _marks = State(initialValue: words)
     }
 
     var body: some View {
         Group {
             if let document {
-                PDFPageView(document: document, page: current, words: words)
+                PDFPageView(document: document, page: page ?? 1, words: words, jump: jump, marks: marks)
                     .accessibilityIdentifier("viewer.pdf")
                     .ignoresSafeArea(edges: .bottom)
                     .accessibilityLabel(file.name)
@@ -275,8 +361,18 @@ private struct PDFPane: View {
                 ProgressView()
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if finding, document != nil {
+                FindBar(prompt: Words.shared.strings.searchInPdf, text: $typed, submit: find) { finding = false }
+            }
+        }
         .overlay(alignment: .bottom) {
-            if let document { Badge(lines: [ViewerCopy.match(page: page), ViewerCopy.page(current, of: document.pageCount)].compactMap { $0 }) }
+            if let document {
+                VStack(spacing: 0) {
+                    if matched.count > 1 { MatchBar(match: match, total: matched.count, step: step).padding(.top, 8) }
+                    pageBadge(document)
+                }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged)) { note in
             // Not before the opening jump lands: the first page shows first, and would replace the matched one.
@@ -284,7 +380,23 @@ private struct PDFPane: View {
                 current = document.index(for: shown) + 1
             }
         }
-        .viewerBar(file)
+        .viewerBar(file) {
+            if document != nil {
+                Button {
+                    finding.toggle()
+                } label: {
+                    Label(Words.shared.strings.searchInPdf, systemImage: "magnifyingglass").labelStyle(.iconOnly)
+                }
+            }
+        }
+        .alert(Words.shared.strings.goToPage, isPresented: $askingPage) {
+            let count = document?.pageCount ?? 0
+            TextField(Words.shared.strings.pageRangeHint(count: Int32(truncatingIfNeeded: count)), text: $pageText).keyboardType(.numberPad)
+            Button(Words.shared.strings.goAction) {
+                if let n = Int(pageText.trimmingCharacters(in: .whitespaces)), (1...max(count, 1)).contains(n) { jump = PageJump(page: n) }
+            }
+            Button(Words.shared.CANCEL, role: .cancel) {}
+        }
         .task {
             guard document == nil, problem == nil else { return }
             switch reach(file, model?.services?.folders) {
@@ -299,6 +411,57 @@ private struct PDFPane: View {
                     problem = .cantOpen(title: Words.shared.strings.couldntOpenFile, message: Words.shared.strings.damagedOrUnsupported)
                 }
             }
+        }
+        // Core knows which pages it read the words on, so Previous and Next step through those.
+        .task(id: query) {
+            guard !query.isEmpty, let retriever = model?.services?.retriever else {
+                matched = []
+                return
+            }
+            let pages = ((try? await retriever.pdfMatchPages(uri: file.uri, query: query)) ?? []).map(\.intValue)
+            guard !Task.isCancelled else { return }
+            matched = pages
+            if asked {
+                match = 0
+                if let first = pages.first { jump = PageJump(page: first) }
+            } else {
+                match = pages.firstIndex(of: page ?? 1) ?? 0
+            }
+        }
+    }
+
+    private func find() {
+        let q = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        asked = true
+        marks = HighlightKt.highlightTerms(query: q)
+        if q == query, let first = matched.first {
+            match = 0
+            jump = PageJump(page: first)
+        }
+        query = q
+    }
+
+    private func step(_ delta: Int) {
+        match = ReaderMatches.step(match, by: delta, total: matched.count)
+        if matched.indices.contains(match) { jump = PageJump(page: matched[match]) }
+    }
+
+    /// Where the match is and which page shows; with more than one page, a tap asks which page to go to.
+    @ViewBuilder private func pageBadge(_ document: PDFDocument) -> some View {
+        let nothing = asked && matched.isEmpty ? Words.shared.strings.matchCount(n: 0) : nil
+        let badge = Badge(lines: [nothing ?? ViewerCopy.match(page: page), ViewerCopy.page(current, of: document.pageCount)].compactMap { $0 })
+        if document.pageCount > 1 {
+            Button {
+                pageText = ""
+                askingPage = true
+            } label: {
+                badge
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(Words.shared.strings.goToPage)
+        } else {
+            badge
         }
     }
 
@@ -322,28 +485,50 @@ final class JumpPDFView: PDFView {
 
 private struct PDFPageView: UIViewRepresentable {
     let document: PDFDocument
+    /// The page it opens on.
     let page: Int
     let words: [String]
+    /// A page asked for since, with `marks` marked on it.
+    let jump: PageJump?
+    let marks: [String]
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> JumpPDFView {
         let view = JumpPDFView()
         view.autoScales = true
         view.displayMode = .singlePageContinuous
+        context.coordinator.jumped = jump?.id
         guard let target = document.page(at: page - 1) else {
             view.document = document
             return view
         }
         let found = Self.matches(on: target, words: words)
-        // The match sits a little below the top; no match means the top of the page. Pending before the document is
-        // set, so the first page it shows on the way isn't reported as the page reached.
-        let top = target.bounds(for: view.displayBox).maxY
-        view.pending = PDFDestination(page: target, at: CGPoint(x: 0, y: found.first.map { min($0.bounds(for: target).maxY + 120, top) } ?? top))
+        // Pending before the document is set, so the first page it shows on the way isn't reported as the page reached.
+        view.pending = Self.destination(target, found: found, box: view.displayBox)
         view.document = document
         view.highlightedSelections = found
         return view
     }
 
-    func updateUIView(_ view: JumpPDFView, context: Context) {}
+    func updateUIView(_ view: JumpPDFView, context: Context) {
+        guard let jump, jump.id != context.coordinator.jumped else { return }
+        context.coordinator.jumped = jump.id
+        guard let target = document.page(at: jump.page - 1) else { return }
+        let found = Self.matches(on: target, words: marks)
+        view.highlightedSelections = found
+        view.go(to: Self.destination(target, found: found, box: view.displayBox))
+    }
+
+    final class Coordinator {
+        var jumped: UUID?
+    }
+
+    /// The first match a little below the top; no match means the top of the page.
+    static func destination(_ target: PDFPage, found: [PDFSelection], box: PDFDisplayBox) -> PDFDestination {
+        let top = target.bounds(for: box).maxY
+        return PDFDestination(page: target, at: CGPoint(x: 0, y: found.first.map { min($0.bounds(for: target).maxY + 120, top) } ?? top))
+    }
 
     /// Whole-word matches on one page only, so a long PDF never blocks the main thread.
     static func matches(on page: PDFPage, words: [String]) -> [PDFSelection] {
@@ -361,15 +546,17 @@ private struct PDFPageView: UIViewRepresentable {
 struct MediaViewer: View {
     let place: Place
     let ms: Int64?
+    let query: String
     @State private var index: Int
 
-    init(place: Place, ms: Int64?) {
-        (self.place, self.ms) = (place, ms)
+    init(place: Place, ms: Int64?, query: String = "") {
+        (self.place, self.ms, self.query) = (place, ms, query)
         _index = State(initialValue: place.index)
     }
 
     var body: some View {
-        MediaPane(file: place.files[index], ms: index == place.index ? ms : nil)
+        let first = index == place.index
+        MediaPane(file: place.files[index], ms: first ? ms : nil, query: first ? query : "")
             .id(place.files[index].uri)
             .toolbar { if place.files.count > 1 { StepBar(count: place.files.count, index: $index) } }
     }
@@ -393,8 +580,13 @@ private struct MediaPane: View {
     let file: SourceFile
     /// The matched moment; nil when there is no real locator.
     let ms: Int64?
+    /// The search that found it, for its other matching moments; "" for none.
+    let query: String
     @State private var player: AVPlayer?
     @State private var problem: ViewerProblem?
+    /// Every moment that matches `query`, ms from the start, ascending; the one last gone to.
+    @State private var moments: [Int64] = []
+    @State private var at: Int64?
     @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
@@ -408,11 +600,19 @@ private struct MediaPane: View {
             }
         }
         .overlay(alignment: .top) {
-            if player != nil, let label = ViewerCopy.match(ms: ms) { Badge(lines: [label]) }
+            if player != nil, let label = ViewerCopy.match(ms: at ?? ms) { Badge(lines: [label]) }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let player, moments.count > 1 { momentChips(player) }
         }
         .viewerBar(file)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .task(id: query) {
+            guard !query.isEmpty, let retriever = model?.services?.retriever else { return }
+            let found = ((try? await retriever.videoMatchMoments(uri: file.uri, query: query)) ?? []).map(\.int64Value)
+            if !Task.isCancelled { moments = found }
+        }
         .task {
             guard player == nil, problem == nil else { return }
             let item: AVPlayerItem?
@@ -450,6 +650,39 @@ private struct MediaPane: View {
     }
 }
 
+extension MediaPane {
+    /// The other places the search matched, each a tap away; the player stays paused or playing as it was.
+    fileprivate func momentChips(_ player: AVPlayer) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(moments, id: \.self) { moment in
+                    let on = moment == (at ?? ms)
+                    Button {
+                        at = moment
+                        player.seek(to: CMTime(value: moment, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
+                    } label: {
+                        Text(ViewerCopy.clock(seconds: Int(moment / 1000)))
+                            .font(.subheadline.weight(.semibold)).monospacedDigit()
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .background(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.secondary), in: Capsule())
+                            .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+        .scrollIndicators(.hidden)
+        .background(.bar)
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Words.shared.strings.momentsInVideo)
+    }
+}
+
 private struct PlayerController: UIViewControllerRepresentable {
     let player: AVPlayer
 
@@ -467,6 +700,12 @@ private struct PlayerController: UIViewControllerRepresentable {
 struct PhotoViewer: View {
     let files: [SourceFile]
     @State private var selection: Int
+    /// The words read in the photo showing, nil while loading or when none were read.
+    @State private var text: String?
+    /// The known people in it, most photos first.
+    @State private var people: [Person] = []
+    @State private var reading = false
+    @Environment(AppModel.self) private var model: AppModel?
 
     init(files: [SourceFile], index: Int) {
         self.files = files
@@ -474,14 +713,110 @@ struct PhotoViewer: View {
     }
 
     var body: some View {
+        let file = files[selection]
         TabView(selection: $selection) {
             ForEach(files.indices, id: \.self) { PhotoPage(file: files[$0]).tag($0) }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
         .background(Color.black.ignoresSafeArea())
-        .viewerBar(files[selection], detail: Place.label(index: selection, count: files.count))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !people.isEmpty { PeopleInPhoto(people: people) }
+        }
+        .viewerBar(file, detail: Place.label(index: selection, count: files.count)) {
+            if let text, !text.isEmpty {
+                Button {
+                    reading = true
+                } label: {
+                    Label(Words.shared.strings.textInPhoto, systemImage: "doc.text.viewfinder").labelStyle(.iconOnly)
+                }
+            }
+            // Matching a photo needs search by meaning, as Search's own photo button.
+            if let model, model.meaningSearch {
+                Button {
+                    model.searchHandoff = .similar(file)
+                } label: {
+                    Label(Words.shared.strings.findSimilar, systemImage: "photo.badge.magnifyingglass").labelStyle(.iconOnly)
+                }
+            }
+        }
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .sheet(isPresented: $reading) { PhotoText(text: text ?? "") }
+        .task(id: file.uri) {
+            text = nil
+            people = []
+            guard let retriever = model?.services?.retriever else { return }
+            let found = try? await retriever.fileTextByUri(uri: file.uri)
+            let inIt = (try? await retriever.filePeople(uri: file.uri)) ?? []
+            guard !Task.isCancelled else { return }
+            (text, people) = (found, inIt)
+        }
+    }
+}
+
+/// The words Retriever read in a photo, to select or copy whole.
+private struct PhotoText: View {
+    let text: String
+    @State private var copied = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding()
+            }
+            .navigationTitle(Words.shared.strings.textInPhoto)
+            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    UIPasteboard.general.string = text
+                    copied = true
+                    AccessibilityNotification.Announcement(Words.shared.strings.textCopied).post()
+                } label: {
+                    Label(copied ? Words.shared.strings.textCopied : Words.shared.strings.copyAllText, systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.primaryAction)
+                .controlSize(.large)
+                .padding()
+                .background(.bar)
+            }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(Words.shared.DONE) { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// The known people in the photo showing; a tap opens their photos.
+private struct PeopleInPhoto: View {
+    let people: [Person]
+    @ScaledMetric(relativeTo: .caption) private var side = 36.0
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 12) {
+                ForEach(people, id: \.id) { p in
+                    let title = Words.shared.personTitle(name: p.name)
+                    NavigationLink(value: Route.files(FileQuery(title: title, person: p.id))) {
+                        HStack(spacing: 6) {
+                            FaceAvatar(cover: p.cover, name: p.name, side: side)
+                            if let name = p.name, !name.isEmpty { Text(name).font(.caption).lineLimit(1) }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(title)
+                    .accessibilityAddTraits(.isLink)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+        .scrollIndicators(.hidden)
+        .background(.bar)
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Words.shared.strings.peopleInPhoto)
     }
 }
 
@@ -588,7 +923,14 @@ private struct ZoomableImage: UIViewRepresentable {
 
 // MARK: Documents
 
-/// Quick Look keeps its native rendering and paging; the app bar supplies the same file actions as other viewers.
+/// A text document (Markdown, HTML, CSV, JSON, code, plain) the app reads and formats itself; office files and
+/// anything that is not a document stay in Quick Look.
+func readsDirectly(_ file: SourceFile) -> Bool {
+    file.kind == .doc && DocRenderKt.docKind(name: file.name, mime: file.mime).canReadDirectly
+}
+
+/// Text documents open formatted with their raw source a tap away; Quick Look keeps its native rendering and paging for
+/// the rest. The app bar supplies the same file actions as other viewers.
 private struct DocumentViewer: View {
     let place: Place
     let locator: String
@@ -609,29 +951,37 @@ private struct DocumentPane: View {
     let items: [(SourceFile, URL)]
     let locator: String
     let words: [String]
+    /// The file it opened on, the one whose search words are marked.
+    let initial: String
     @State private var index: Int
     @State private var reading = false
 
     init(items: [(SourceFile, URL)], initial: String, locator: String, words: [String]) {
-        (self.items, self.locator, self.words) = (items, locator, words)
+        (self.items, self.initial, self.locator, self.words) = (items, initial, locator, words)
         _index = State(initialValue: items.firstIndex { $0.0.uri == initial } ?? 0)
     }
 
     var body: some View {
-        let file = items[index].0
-        DocumentPreview(items: items, index: $index)
-            .ignoresSafeArea(edges: .bottom)
-            .viewerBar(file) {
-                if file.kind == .doc {
-                    Button {
-                        reading = true
-                    } label: {
-                        Label(Words.shared.strings.textFromThisFile, systemImage: "text.alignleft").labelStyle(.iconOnly)
-                    }
+        let (file, url) = items[index]
+        Group {
+            if readsDirectly(file) {
+                RichDocView(file: file, url: url, words: file.uri == initial ? words : []).id(file.uri)
+            } else {
+                DocumentPreview(items: items, index: $index).ignoresSafeArea(edges: .bottom)
+            }
+        }
+        .viewerBar(file) {
+            // A file read directly already shows its text.
+            if file.kind == .doc && !readsDirectly(file) {
+                Button {
+                    reading = true
+                } label: {
+                    Label(Words.shared.strings.textFromThisFile, systemImage: "text.alignleft").labelStyle(.iconOnly)
                 }
             }
-            .toolbar { if items.count > 1 { StepBar(count: items.count, index: $index) } }
-            .sheet(isPresented: $reading) { TextReader(file: file, locator: locator, words: words) }
+        }
+        .toolbar { if items.count > 1 { StepBar(count: items.count, index: $index) } }
+        .sheet(isPresented: $reading) { TextReader(file: file, locator: locator, words: words) }
     }
 }
 

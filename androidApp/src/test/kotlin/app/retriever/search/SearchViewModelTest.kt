@@ -22,9 +22,11 @@ import app.retriever.core.ReadExtent
 import app.retriever.core.Retriever
 import app.retriever.core.SearchEngine
 import app.retriever.core.SearchPhase
+import app.retriever.core.SearchSort
 import app.retriever.core.SearchTiming
 import app.retriever.core.Signature
 import app.retriever.core.Tier
+import app.retriever.core.Words
 import app.retriever.core.answerFor
 import app.retriever.core.cutShort
 import app.retriever.core.isStale
@@ -58,6 +60,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlin.math.sqrt
 import kotlin.time.Duration.Companion.minutes
 
@@ -834,5 +838,88 @@ class SearchViewModelTest {
         val routes = mutableListOf<Route>()
         vm.actions(app) { routes += it }.onOpenHit(SearchEngine.Hit(lease, 9, 3, "p. 2", null, 1.0, false))
         assertEquals(DocRoute(9, lease.uri, lease.name, lease.mime, "p. 2", "security deposit"), routes.single())
+    }
+
+    @Test fun aFolderADateAndNewestFirstNarrowAndOrderTheSameWords() = runTest {
+        val now = ZonedDateTime.of(2026, 11, 30, 12, 0, 0, 0, ZoneId.of("UTC"))
+        val day = 86_400_000L
+        val ms = now.toInstant().toEpochMilli()
+        val old = testFile("trip old.jpg", Kind.PHOTO).copy(folder = "DCIM/Camera", modifiedAt = ms - 40 * day)
+        val week = testFile("trip week.jpg", Kind.PHOTO).copy(folder = "DCIM/Camera/2026", modifiedAt = ms - 3 * day)
+        val today = testFile("trip today.jpg", Kind.PHOTO).copy(folder = "Download", modifiedAt = ms - 1_000)
+        val r = testRetriever(listOf(old, week, today), dispatchers = core)
+        r.indexBatch(1.minutes)
+        val vm = vm(r).also { it.now = { now } }
+        fun SearchUi.names() = hits?.map { it.file.name }?.toSet()
+        vm.setQuery("trip")
+        vm.ui.first { it.done && it.names() == setOf(old.name, week.name, today.name) }
+        // The folder and the folders under it.
+        vm.setFolder("DCIM/Camera")
+        vm.ui.first { it.folder == "DCIM/Camera" && it.done && it.names() == setOf(old.name, week.name) }
+        vm.setDatePreset(DatePreset.LAST_7_DAYS)
+        vm.ui.first { it.done && it.names() == setOf(week.name) }
+        // Closing the folder chip widens it to every folder again, still within the week.
+        vm.setFolder(null)
+        vm.ui.first { it.folder == null && it.done && it.names() == setOf(week.name, today.name) }
+        vm.setDatePreset(null)
+        vm.setSort(SearchSort.NEWEST)
+        val newest = vm.ui.first { it.sort == SearchSort.NEWEST && it.done && it.hits?.size == 3 }
+        assertEquals(listOf(today.name, week.name, old.name), newest.hits!!.map { it.file.name })
+        // Clearing the words drops the date with the chips; the folder and the order stay.
+        vm.setDatePreset(DatePreset.THIS_YEAR)
+        vm.setQuery("")
+        runCurrent()
+        assertEquals(null, vm.ui.value.datePreset)
+        assertEquals(SearchSort.NEWEST, vm.ui.value.sort)
+    }
+
+    @Test fun datePresetsCountBackFromLocalMidnight() {
+        val zone = ZoneId.of("Asia/Kolkata")
+        val now = ZonedDateTime.of(2026, 11, 30, 13, 40, 0, 0, zone)
+        fun at(y: Int, m: Int, d: Int) = ZonedDateTime.of(y, m, d, 0, 0, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals(at(2026, 11, 24) to at(2026, 12, 1), DatePreset.LAST_7_DAYS.range(now))
+        assertEquals(at(2026, 11, 1) to at(2026, 12, 1), DatePreset.LAST_30_DAYS.range(now))
+        assertEquals(at(2026, 1, 1) to at(2027, 1, 1), DatePreset.THIS_YEAR.range(now))
+    }
+
+    @Test fun theBookmarkSavesTheWordsSearchedAndRemovesThem() = runTest {
+        val vm = vm()
+        vm.setQuery("  electricity bill ")
+        vm.toggleSavedSearch()
+        val saved = vm.ui.first { it.savedSearches.isNotEmpty() && it.notice != null }
+        assertEquals(listOf("electricity bill"), saved.savedSearches)
+        assertEquals(Words.strings.searchSaved, saved.notice)
+        vm.noticeShown()
+        vm.toggleSavedSearch()
+        val removed = vm.ui.first { it.savedSearches.isEmpty() && it.notice != null }
+        assertEquals(Words.strings.searchRemoved, removed.notice)
+        assertEquals(emptyList<String>(), retriever.savedSearchesNow())
+    }
+
+    @Test fun aSearchByPhotoIgnoresTheFolderAndClosingItAsksNothingAgain() = runTest {
+        val r = withModel()
+        r.indexBatch(1.minutes, deepen = false)
+        val vm = vm(r, photo = byteArrayOf(0))
+        vm.setFolder("Nowhere")
+        vm.searchPhoto("content://picked/photo").join()
+        advanceUntilIdle()
+        val ui = vm.ui.value
+        assertEquals("IMG_0.jpg", ui.hits!!.first().file.name)
+        assertEquals(null, ui.searchQuestion.folder)
+        vm.setFolder(null)
+        advanceUntilIdle()
+        assertEquals(ui.answer, vm.ui.value.answer)
+        assertEquals(ui.hits, vm.ui.value.hits)
+    }
+
+    @Test fun aFolderFromTheRouteHoldsFromTheFirstSearch() = runTest {
+        val vm = vm()
+        vm.start(SearchRoute(query = "bill", run = true), folder = "Download")
+        runCurrent()
+        assertEquals("Download", vm.ui.value.folder)
+        vm.setFolder(null)
+        vm.start(SearchRoute(query = "bill", run = true), folder = "Download")
+        runCurrent()
+        assertEquals(null, vm.ui.value.folder)
     }
 }

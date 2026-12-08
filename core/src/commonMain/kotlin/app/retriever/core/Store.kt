@@ -70,8 +70,38 @@ class Store(sqlDriver: SqlDriver, internal val log: (String, Throwable?) -> Unit
         val contentRead: Boolean = false,
         val quickHash: String? = null,
         val fullHash: String? = null,
-    )
+        /** When the person asked for it to be read next (ms); 0, never. */
+        val priority: Long = 0L,
+    ) {
+        // Swift gets no default arguments, so callers written before priority (the iOS fixtures) use this one.
+        constructor(
+            id: Long,
+            file: SourceFile,
+            attempts: Int,
+            state: FileState,
+            partial: Boolean,
+            extent: ReadExtent?,
+            contentRead: Boolean,
+            quickHash: String?,
+            fullHash: String?,
+        ) : this(id, file, attempts, state, partial, extent, contentRead, quickHash, fullHash, 0L)
+    }
     enum class Sort { NEWEST, LARGEST, NAME }
+
+    /** A photo's first picture vector, for [SimilarPhotosFinder]. */
+    data class PhotoVector(val id: Long, val file: SourceFile, val fullHash: String?, val vector: ByteArray, val scale: Float)
+
+    /** A chunk of one file with what a search inside it compares ([fileChunksForSearch]). */
+    data class SearchChunk(
+        val id: Long,
+        val ordinal: Int,
+        val locator: String,
+        val text: String?,
+        val labels: String?,
+        val vector: ByteArray?,
+        val scale: Float?,
+        val visual: Boolean,
+    )
 
     /** A null [vector] is a text tail chunk: keyword-searchable at once, embedded later by the deepen pass. */
     data class NewChunk(
@@ -197,8 +227,19 @@ class Store(sqlDriver: SqlDriver, internal val log: (String, Throwable?) -> Unit
     fun pending(limit: Int, sample: Int? = null): List<StoredFile> = if (sample == null) {
         q.pendingFiles(limit.toLong(), ::storedFile).executeAsList()
     } else {
-        Kind.entries.flatMap { q.pendingNewestOfKind(it.name, sample.toLong(), ::storedFile).executeAsList() }.take(limit)
+        // Stable: within one priority, each kind's files keep the order above.
+        Kind.entries.flatMap { q.pendingNewestOfKind(it.name, sample.toLong(), ::storedFile).executeAsList() }
+            .sortedByDescending { it.priority }.take(limit)
     }
+
+    /**
+     * "Read this next": [uri], if still to read or given up on (it gets fresh attempts), jumps the reading queue; a later
+     * ask goes before it. The files it moved.
+     */
+    fun prioritizeFile(uri: String, at: Long): Long = q.setFilePriority(at, uri).value
+
+    /** [prioritizeFile] for every file in [folder] and below it. */
+    fun prioritizeFolder(folder: String, at: Long): Long = q.setFolderPriority(at, folder).value
 
     /** The pending files among [ids]. */
     fun pendingIn(ids: Collection<Long>): List<StoredFile> = inChunks(ids) { q.pendingIn(it, ::storedFile).executeAsList() }
@@ -251,6 +292,19 @@ class Store(sqlDriver: SqlDriver, internal val log: (String, Throwable?) -> Unit
     }
 
     fun folders(): List<Pair<String, Long>> = q.folderCounts { folder, n -> folder to n }.executeAsList()
+
+    /** Every folder's facts for the file explorer ([folderTree]). */
+    fun folderSummaries(): List<FolderStats> = q.folderSummaries { folder, n, bytes, latest, media, other ->
+        FolderStats(folder, n, bytes, latest, media, other)
+    }.executeAsList()
+
+    /** The kinds of the files directly in [folder]. */
+    fun folderKinds(folder: String): Set<Kind> = q.fileKindsInFolder(folder).executeAsList().mapNotNullTo(HashSet()) { k ->
+        Kind.entries.firstOrNull { it.name == k }
+    }
+
+    /** The files in [folder] and below it. */
+    fun fileIdsInFolder(folder: String): List<Long> = q.fileIdsInFolder(folder).executeAsList()
 
     fun kindTotals(): Map<Kind, FileTotals> =
         q.kindTotals { kind, n, bytes, unknown -> Kind.valueOf(kind) to FileTotals(n, bytes, unknown) }.executeAsList().toMap()
@@ -680,6 +734,21 @@ class Store(sqlDriver: SqlDriver, internal val log: (String, Throwable?) -> Unit
         }.executeAsList().filter { it.first in wanted }.toMap()
     }
 
+    /** Every chunk of [fileId] in reading order, with its words, labels and vector. */
+    fun fileChunksForSearch(fileId: Long): List<SearchChunk> = q.fileChunksForSearch(fileId) { id, ordinal, locator, text, labels, vector, scale, visual ->
+        SearchChunk(id, ordinal.toInt(), locator, text, labels, vector, scale?.toFloat(), visual != 0L)
+    }.executeAsList()
+
+    /** Up to [limit] photos' and screenshots' first picture vectors, newest capture first. */
+    fun visualPhotoVectors(limit: Int): List<PhotoVector> =
+        q.visualPhotoVectors(limit.toLong()) { id, uri, name, folder, mime, kind, size, modifiedAt, takenAt, fullHash, vector, scale ->
+            val file = SourceFile(uri, name, folder, mime, Kind.valueOf(kind), size, modifiedAt, takenAt)
+            PhotoVector(id, file, fullHash, vector ?: ByteArray(0), scale?.toFloat() ?: 0f)
+        }.executeAsList().filter { it.vector.size == DIMS }
+
+    /** The people in the photo [fileId] as (person id, photos they are in), most photos first. */
+    internal fun peopleInFile(fileId: Long): List<Pair<Long, Int>> = faces.peopleInFile(fileId) { id, _, photos -> id to photos.toInt() }.executeAsList()
+
     /** [fileId]'s text chunks in reading order, for the in-app reader. */
     fun chunkTexts(fileId: Long): List<ChunkRow> =
         q.chunkTextsOfFile(fileId) { id, ordinal, locator, text -> ChunkRow(id, fileId, ordinal.toInt(), locator, text) }.executeAsList()
@@ -902,6 +971,17 @@ class Store(sqlDriver: SqlDriver, internal val log: (String, Throwable?) -> Unit
         q.removeRecentQuery(query.trim())
     }
 
+    /** Saved searches, the latest saved first. */
+    fun savedSearches(): List<String> = q.savedSearches().executeAsList()
+
+    fun saveSearch(phrase: String, at: Long) {
+        q.upsertSavedSearch(phrase, at)
+    }
+
+    fun removeSavedSearch(phrase: String) {
+        q.deleteSavedSearch(phrase)
+    }
+
     fun clearRecentQueries() {
         q.clearRecentQueries()
     }
@@ -1117,6 +1197,7 @@ private fun storedFile(
     reach: Long,
     quickHash: String?,
     fullHash: String?,
+    priority: Long,
 ): Store.StoredFile = Store.StoredFile(
     id,
     SourceFile(uri, name, folder, mime, Kind.valueOf(kind), size, modifiedAt, takenAt),
@@ -1126,6 +1207,7 @@ private fun storedFile(
     contentRead = (reach and Store.Reach.CONTENT) != 0L,
     quickHash = quickHash,
     fullHash = fullHash,
+    priority = priority,
 )
 
 private const val DAY_MS = 86_400_000L

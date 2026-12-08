@@ -71,6 +71,12 @@ struct SearchView: View {
                 LiveHome(pinned: fixedSnap, model: model, addFolder: { addingFolder = true })
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            // The demo searches its own files only, and a photo is matched against everything.
+            if trial == nil, search.photo == nil, search.active || search.filters.folder != nil {
+                SearchFilterBar(search: search, model: model)
+            }
+        }
         .modifier(WarmOnSearch(retriever: model.services?.retriever))
         // The demo's title is its content's first line, so its bar says nothing.
         .navigationTitle(selection.title(trial == nil ? "Retriever" : ""))
@@ -127,6 +133,23 @@ struct SearchView: View {
             search.setText(pending)
             presented = true
             search.record()
+        }
+        // "Find similar" in the photo viewer, or Browse's "Search in this folder"; RootView has brought Search back.
+        .onChange(of: model.searchHandoff, initial: true) { _, handoff in
+            guard trial == nil, let handoff else { return }
+            model.searchHandoff = nil
+            presented = true
+            switch handoff {
+            case .similar(let file):
+                search.findSimilar(file)
+                Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    dismissKeyboard()
+                }
+            case .folder(let folder):
+                search.search(inFolder: folder)
+                fieldFocused = true
+            }
         }
         .onChange(of: picked) { _, item in
             guard let item else { return }
@@ -190,6 +213,126 @@ struct SearchView: View {
         Task { @MainActor in
             if await search.resultOpened() { reviewDue = true }
         }
+    }
+}
+
+/// The chips under the search field: the folder searched in, then date, person and order, and saving the search. The
+/// folder chip shows before any words are typed, so the person sees where they will be looked for.
+private struct SearchFilterBar: View {
+    @Bindable var search: SearchModel
+    let model: AppModel
+
+    /// Only people with a name can be picked by it.
+    private var named: [Person] { model.people.filter { !($0.name ?? "").isEmpty } }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                if let folder = search.filters.folder { folderChip(folder) }
+                if search.active {
+                    dateMenu
+                    if !named.isEmpty { peopleMenu }
+                    sortMenu
+                    saveButton
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+        }
+        .scrollIndicators(.hidden)
+        .background(.bar)
+    }
+
+    private func folderChip(_ folder: String) -> some View {
+        let name = folder.split(separator: "/").last.map(String.init) ?? Words.shared.strings.topLevel
+        return Button {
+            search.filters.folder = nil
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "folder")
+                Text(Words.shared.strings.inFolderChip(folder: name)).lineLimit(1)
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .modifier(FilterChip(on: true))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Words.shared.strings.inFolderChip(folder: name))
+        .accessibilityHint(Words.shared.strings.clearFilter)
+    }
+
+    private var dateMenu: some View {
+        Menu {
+            Picker(Words.shared.strings.filterDate, selection: $search.filters.date) {
+                Text(Words.shared.strings.anyTime).tag(SearchModel.DatePreset?.none)
+                ForEach(SearchModel.DatePreset.allCases) { Text($0.title).tag(Optional($0)) }
+            }
+        } label: {
+            chipLabel(search.filters.date?.title ?? Words.shared.strings.filterDate, icon: "calendar", on: search.filters.date != nil)
+        }
+    }
+
+    private var peopleMenu: some View {
+        let picked = named.first { $0.id == search.filters.person }
+        return Menu {
+            if search.filters.person != nil { Button(Words.shared.strings.clearFilter, systemImage: "xmark") { search.filters.person = nil } }
+            Picker(Words.shared.PEOPLE, selection: $search.filters.person) {
+                ForEach(named, id: \.id) { p in Text(Words.shared.personTitle(name: p.name)).tag(Optional(p.id)) }
+            }
+        } label: {
+            chipLabel(picked.map { Words.shared.personTitle(name: $0.name) } ?? Words.shared.PEOPLE, icon: "person.crop.circle", on: picked != nil)
+        }
+    }
+
+    private var sortMenu: some View {
+        let newest = search.filters.sort == .newest
+        return Menu {
+            Picker(Words.shared.strings.sortRelevance, selection: $search.filters.sort) {
+                Text(Words.shared.strings.sortRelevance).tag(SearchSort.relevance)
+                Text(Words.shared.strings.sortNewest).tag(SearchSort.newest)
+            }
+        } label: {
+            chipLabel(newest ? Words.shared.strings.sortNewest : Words.shared.strings.sortRelevance, icon: "arrow.up.arrow.down", on: newest)
+        }
+    }
+
+    @ViewBuilder private var saveButton: some View {
+        let q = search.query
+        if !q.isEmpty, model.services != nil {
+            let saved = model.savedSearches.contains(q)
+            Button {
+                model.setSaved(q, !saved)
+                AccessibilityNotification.Announcement(saved ? Words.shared.strings.searchRemoved : Words.shared.strings.searchSaved).post()
+            } label: {
+                Label(saved ? Words.shared.strings.removeSavedSearch : Words.shared.strings.saveSearch, systemImage: saved ? "bookmark.fill" : "bookmark")
+                    .labelStyle(.iconOnly)
+                    .modifier(FilterChip(on: saved))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func chipLabel(_ title: String, icon: String, on: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+            Text(title).lineLimit(1)
+            Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+        }
+        .modifier(FilterChip(on: on))
+    }
+}
+
+/// One chip's capsule: tinted while its filter is set.
+private struct FilterChip: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            .padding(.horizontal, 12)
+            .frame(minHeight: 36)
+            .background(on ? AnyShapeStyle(.tint.opacity(0.15)) : AnyShapeStyle(.fill.secondary), in: Capsule())
+            .contentShape(Capsule())
     }
 }
 

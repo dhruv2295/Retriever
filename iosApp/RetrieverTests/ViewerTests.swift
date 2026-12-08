@@ -4,6 +4,7 @@ import PDFKit
 import Photos
 import RetrieverCore
 import SwiftUI
+import WebKit
 import XCTest
 import os
 
@@ -117,6 +118,19 @@ final class ViewerTests: XCTestCase {
         XCTAssertEqual(viewing(a, locator: "p. 3", words: ["x"], among: [a, b]), .pdf(Place(files: [a, b], index: 0), page: 3, words: ["x"]))
         XCTAssertEqual(viewing(song, locator: "1:05", words: [], among: [movie, doc, song]), .media(Place(files: [movie, song], index: 1), ms: 65000))
         XCTAssertEqual(viewing(movie, locator: "", words: [], among: []), .media(Place(files: [movie], index: 0), ms: nil))
+        XCTAssertEqual(
+            viewing(movie, locator: "0:10", words: ["dog", "beach"], among: []), .media(Place(files: [movie], index: 0), ms: 10000, query: "dog beach"),
+            "the search's words find the video's other matching moments")
+    }
+
+    func testSpotlightItemsOpenWhatTheyNamed() {
+        let photo = file("IMG_1.jpg", .photo, library: true)
+        let entry = SpotlightIndex.entry(photo)
+        XCTAssertEqual(SpotlightIndex.target(entry.id), .file(uri: photo.uri))
+        XCTAssertEqual([entry.title, entry.detail], [photo.name, photo.folder], "only the name and folder go to Spotlight")
+        XCTAssertEqual(SpotlightIndex.target(SpotlightIndex.entry(saved: "tax 2025").id), .search("tax 2025"))
+        XCTAssertNil(SpotlightIndex.target("file:"))
+        XCTAssertNil(SpotlightIndex.target("someone-else"))
     }
 
     func testPositionAndMatchLabels() {
@@ -218,6 +232,159 @@ final class ViewerTests: XCTestCase {
         XCTAssertTrue(CommandLine.arguments.contains("-mutedMedia"), "the test host must launch with muted media")
         XCTAssertTrue(media.isMuted, "the viewer must be muted before playback starts")
         media.pause()
+    }
+
+    func testTextDocumentsOpenInTheRichViewerAndOfficeFilesStayInQuickLook() {
+        XCTAssertEqual(DocRenderKt.docKind(name: "README.md", mime: ""), .markdown)
+        XCTAssertEqual(DocRenderKt.docKind(name: "page.htm", mime: ""), .html)
+        XCTAssertEqual(DocRenderKt.docKind(name: "data", mime: "text/csv"), .csv)
+        XCTAssertEqual(DocRenderKt.docKind(name: "Dockerfile", mime: ""), .code)
+        XCTAssertEqual(DocRenderKt.docKind(name: "Letter.docx", mime: ""), .office)
+        func doc(_ name: String, _ kind: Kind = .doc) -> SourceFile {
+            SourceFile(uri: "folder://\(name)", name: name, folder: "test", mime: "", kind: kind, size: 1, modifiedAt: 0, takenAt: nil)
+        }
+        for name in ["notes.md", "page.html", "sheet.csv", "data.json", "main.swift", "todo.txt"] {
+            XCTAssertTrue(readsDirectly(doc(name)), name)
+        }
+        XCTAssertFalse(readsDirectly(doc("Letter.docx")), "office files keep Quick Look")
+        XCTAssertFalse(readsDirectly(doc("IMG_1.jpg", .photo)), "a folder photo is not text")
+        XCTAssertFalse(readsDirectly(doc("archive.bin", .other)))
+    }
+
+    func testPanesFollowTheFormatAndTheRawToggle() {
+        XCTAssertEqual(RichDoc.pane(.markdown, raw: false), .markdown)
+        XCTAssertEqual(RichDoc.pane(.markdown, raw: true), .source(pretty: false, json: false, tint: false))
+        XCTAssertEqual(RichDoc.pane(.html, raw: false), .html)
+        XCTAssertEqual(RichDoc.pane(.html, raw: true), .source(pretty: false, json: false, tint: true))
+        XCTAssertEqual(RichDoc.pane(.json, raw: false), .source(pretty: true, json: true, tint: true))
+        XCTAssertEqual(RichDoc.pane(.json, raw: true), .source(pretty: false, json: true, tint: true), "raw JSON is the file as written")
+        XCTAssertEqual(RichDoc.pane(.csv, raw: false), .csv)
+        XCTAssertEqual(RichDoc.pane(.plain, raw: true), .plain, "plain text has no raw toggle")
+    }
+
+    func testTextDecodesLikeCoreAndSplitsIntoNumberedRows() async {
+        XCTAssertEqual(RichDoc.decode(Data("Café".utf8)), "Café")
+        XCTAssertEqual(RichDoc.decode(Data([0xEF, 0xBB, 0xBF] + Array("hi".utf8))), "hi", "the UTF-8 mark is dropped")
+        XCTAssertEqual(RichDoc.decode(Data([0xFF, 0xFE, 0x68, 0x00, 0x69, 0x00])), "hi", "UTF-16 goes to core")
+        XCTAssertEqual(RichDoc.decode(Data([0x93, 0x68, 0x69, 0x94])), "\u{201C}hi\u{201D}", "Windows-1252 quotes")
+        XCTAssertEqual(RichDoc.decode(Data([0x61, 0xC3])), "a", "a sequence cut by the cap is dropped")
+
+        let long = String(repeating: "x", count: Int(RichDoc.rowChars) + 5)
+        let lines = await RichDoc.lines("one\r\ntwo\n\n\(long)\n")
+        XCTAssertEqual(lines.map(\.number?.intValue), [1, 2, 3, 4, nil], "a long line goes on in an unnumbered row; a last newline adds none")
+        XCTAssertEqual(DocRenderKt.maxLineNumber(lines: lines), 4, "the gutter fits the highest number, not the last row's")
+    }
+
+    func testFindMarksEveryMatchIgnoringCaseAndAccents() async {
+        XCTAssertEqual(
+            RichDoc.ranges(of: ["cafe", "the"], in: "The Café, the CAFE"),
+            [
+                NSRange(location: 0, length: 3), NSRange(location: 4, length: 4), NSRange(location: 10, length: 3), NSRange(location: 14, length: 4),
+            ])
+        XCTAssertEqual(RichDoc.ranges(of: [""], in: "anything"), [])
+        let hits = await RichDoc.hits(["alpha", "Beta", "nothing", "alphabet"], terms: ["ALPHA", "bet"])
+        XCTAssertEqual(hits, [0, 1, 3])
+        let empty = await RichDoc.hits(["alpha"], terms: [])
+        XCTAssertEqual(empty, [])
+        let marked = RichDoc.mark(AttributedString("a Bank"), terms: ["bank"], active: true)
+        XCTAssertEqual(marked.runs.count, 2)
+        XCTAssertEqual(ReaderMatches.step(2, by: 1, total: 3), 0, "stepping past the last match wraps to the first")
+    }
+
+    func testMarkdownCsvAndJsonArePreparedForTheirPanes() async {
+        var md = RichDoc.prepare("# Title\n\nSome **bold** [site](https://example.com)\n\n- [x] done\n\n---", truncated: false, kind: .markdown)
+        XCTAssertEqual(md.blockTexts, ["Title", "Some bold site", "done", ""])
+        XCTAssertTrue(md.blocks[3] is MdBlockRule)
+        XCTAssertEqual(md.segments(.markdown), md.blockTexts)
+        XCTAssertNil(md.lines, "rendered Markdown builds no source lines")
+        md.lines = await RichDoc.lines(md.text)
+        XCTAssertEqual(md.segments(.source(pretty: false, json: false, tint: false)).count, 7, "raw mode walks the source lines")
+
+        let csv = RichDoc.prepare("name,city\nAda,London\nGrace,New York", truncated: false, kind: .csv)
+        XCTAssertEqual(csv.table?.headers, ["name", "city"])
+        XCTAssertEqual(csv.rowTexts, ["name city", "Ada London", "Grace New York"])
+        XCTAssertEqual(csv.columnChars, [5, 8])
+        XCTAssertNil(csv.lines)
+
+        let json = RichDoc.prepare("{\"a\":[1,2]}", truncated: true, kind: .json)
+        XCTAssertTrue(json.truncated)
+        XCTAssertEqual(json.lines?.count, 1, "JSON keeps its source lines for the raw toggle")
+        XCTAssertGreaterThan(json.pretty.count, 1, "rendered JSON is pretty-printed")
+        XCTAssertEqual(json.segments(.source(pretty: true, json: true, tint: true)), json.pretty.map(\.text))
+    }
+
+    func testLoadReadsOnlyTheStartOfAHugeFile() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rich-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(repeating: 0x61, count: RichDoc.cap + 10).write(to: url)
+        let loaded = await RichDoc.load(url, name: "big.txt", mime: "text/plain")
+        let big = try XCTUnwrap(loaded)
+        XCTAssertTrue(big.truncated)
+        XCTAssertEqual(big.text.utf8.count, RichDoc.cap)
+        try Data("# Hi".utf8).write(to: url)
+        let reloaded = await RichDoc.load(url, name: "notes.md", mime: "")
+        let small = try XCTUnwrap(reloaded)
+        XCTAssertFalse(small.truncated)
+        XCTAssertEqual(small.blockTexts, ["Hi"])
+        let missing = await RichDoc.load(url.appendingPathExtension("gone"), name: "x.md", mime: "")
+        XCTAssertNil(missing)
+    }
+
+    func testOfflineHTMLRunsNoScriptAndLoadsNothingElse() async {
+        XCTAssertTrue(RichDoc.allows(URL(string: "about:blank"), type: .other))
+        XCTAssertTrue(RichDoc.allows(nil, type: .other))
+        XCTAssertFalse(RichDoc.allows(URL(string: "https://example.com"), type: .other), "a frame or redirect never loads")
+        XCTAssertFalse(RichDoc.allows(URL(string: "about:blank#top"), type: .linkActivated))
+        XCTAssertFalse(RichDoc.allows(URL(string: "https://example.com"), type: .linkActivated))
+        let page = await RichDoc.offlineHTML(
+            "<p>Hi</p><script>alert(1)</script><meta http-equiv=\"refresh\" content=\"0;url=https://x.test\">", dark: true,
+            colors: ["#000000", "#ffffff", "#0a84ff", "#1c1c1e"])
+        XCTAssertFalse(page.contains("<script"))
+        XCTAssertFalse(page.contains("refresh"))
+        XCTAssertTrue(page.contains("default-src 'none'"))
+        XCTAssertEqual(RichDoc.hex(.black, dark: false), "#000000")
+        XCTAssertEqual(RichDoc.hex(.white, dark: true), "#ffffff")
+        XCTAssertEqual(RichDoc.hex(UIColor(red: 1, green: 0.5, blue: 0, alpha: 1), dark: false), "#ff8000")
+        let rules = await RichDoc.offlineRuleList()
+        XCTAssertNotNil(rules, "WebKit compiles the rule list that blocks every outside load")
+        XCTAssertNil(RichDoc.safeLink("javascript:alert(1)"))
+        XCTAssertEqual(RichDoc.safeLink("https://example.com"), URL(string: "https://example.com"))
+    }
+
+    func testRichViewerShowsEachFormatAndHTMLWithoutScript() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rich-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let samples = [
+            "notes.md": "# Title\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```swift\nlet x = 1\n```",
+            "sheet.csv": "a,b\n1,2", "data.json": "{\"a\":1}", "main.kt": "fun main() = 1", "page.html": "<p>Hi</p><script>x()</script>",
+        ]
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for (name, text) in samples.sorted(by: { $0.key < $1.key }) {
+            let url = dir.appendingPathComponent(name)
+            try Data(text.utf8).write(to: url)
+            let file = SourceFile(uri: "folder://\(name)", name: name, folder: "test", mime: "", kind: .doc, size: 1, modifiedAt: 0, takenAt: nil)
+            let host = UIHostingController(rootView: NavigationStack { RichDocView(file: file, url: url) })
+            window.rootViewController = host
+            if name.hasSuffix(".html") {
+                let shown = await eventually { self.webView(in: host.view) != nil }
+                XCTAssertTrue(shown, "HTML renders in a web view")
+                let web = try XCTUnwrap(webView(in: host.view))
+                XCTAssertFalse(web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+                XCTAssertTrue(web.isFindInteractionEnabled)
+                let loaded = await eventually { web.url != nil }
+                XCTAssertTrue(loaded, "the page loads once the rule list blocking outside loads is attached")
+            } else {
+                try await Task.sleep(for: .milliseconds(300))
+            }
+        }
+    }
+
+    private func webView(in view: UIView) -> WKWebView? {
+        (view as? WKWebView) ?? view.subviews.lazy.compactMap { self.webView(in: $0) }.first
     }
 
     private func playerController(in controller: UIViewController) -> AVPlayerViewController? {

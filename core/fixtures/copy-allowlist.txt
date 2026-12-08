@@ -5,6 +5,7 @@
 iosApp/Retriever/SelfTest.swift
 iosApp/Retriever/DebugRoute.swift
 iosApp/Retriever/Preview/AppFixture.swift
+iosApp/Retriever/Preview/QolPreviews.swift
 iosApp/Retriever/DumpMode.swift
 iosApp/Retriever/EvalMode.swift
 iosApp/Retriever/Motion/MascotGallery.swift
@@ -97,6 +98,7 @@ src/main/kotlin/app/retriever/access/AccessService.kt	"folder not kept"
 src/main/kotlin/app/retriever/browse/BrowseViewModel.kt	"BrowseViewModel person"
 src/main/kotlin/app/retriever/browse/BrowseViewModel.kt	"BrowseViewModel"
 src/main/kotlin/app/retriever/browse/BrowseViewModel.kt	"BrowseViewModel subfolders"
+src/main/kotlin/app/retriever/browse/BrowseViewModel.kt	"BrowseViewModel breadcrumbs"
 src/main/kotlin/app/retriever/browse/BrowseViewModel.kt	"BrowseViewModel exclude"
 src/main/kotlin/app/retriever/di/AppModule.kt	"Index $oldVersion made again as $newVersion"
 src/main/kotlin/app/retriever/di/AppModule.kt	"Index upgraded $oldVersion -> $newVersion in ${(System.nanoTime() - start) / 1_000_000} ms"
@@ -113,6 +115,8 @@ src/main/kotlin/app/retriever/indexing/ReadingService.kt	"Retriever:ReadingBatch
 src/main/kotlin/app/retriever/indexing/ReadingService.kt	"Unable to run as foreground service: ${e.message}"
 src/main/kotlin/app/retriever/indexing/ReadingService.kt	"Unable to start the foreground service: ${e.message}"
 src/main/kotlin/app/retriever/model/ModelDownload.kt	"Not enough free space for the model"
+src/main/kotlin/app/retriever/model/ModelDownload.kt	"could not query DownloadManager to release model"
+src/main/kotlin/app/retriever/model/ModelDownload.kt	"could not remove model entry from DownloadManager"
 src/main/kotlin/app/retriever/model/ModelRepository.kt	"Using $device$speed"
 src/main/kotlin/app/retriever/model/ModelRepository.kt	"download could not start"
 src/main/kotlin/app/retriever/model/ModelRepository.kt	"model download failed"

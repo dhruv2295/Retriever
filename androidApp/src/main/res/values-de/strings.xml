@@ -4,4 +4,6 @@
     <string name="language">de</string>
     <string name="shortcut_search_short">Suchen</string>
     <string name="shortcut_search_long">Deine Dateien durchsuchen</string>
+    <string name="widget_search_hint">Deine Dateien durchsuchen…</string>
+    <string name="widget_description">Durchsuche deine Fotos, Screenshots, Dokumente und Videos auf dem Gerät</string>
 </resources>

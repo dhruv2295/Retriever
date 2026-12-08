@@ -20,7 +20,7 @@ final class BrowseTests: XCTestCase {
 
     func testFirstPageFailureIsNotAnEmptyAnswerAndCanRetry() async {
         var attempts = 0
-        let pages = FilePages { _, _ in
+        let pages = FilePages { _, _, _ in
             attempts += 1
             if attempts == 1 { throw CocoaError(.fileReadUnknown) }
             return []
@@ -38,7 +38,7 @@ final class BrowseTests: XCTestCase {
     func testLaterPageFailureKeepsFilesAndRetriesTheSameOffset() async {
         var offsets: [Int32] = []
         let first = (0..<60).map(file)
-        let pages = FilePages { _, offset in
+        let pages = FilePages { _, _, offset in
             offsets.append(offset)
             if offsets.count == 2 { throw CocoaError(.fileReadUnknown) }
             return offset == 0 ? first : []
@@ -55,7 +55,7 @@ final class BrowseTests: XCTestCase {
 
     func testReturningKeepsPagesButChangingSortLoadsAgain() async {
         var requests: [FileQuery.Sort] = []
-        let pages = FilePages { sort, _ in
+        let pages = FilePages { sort, _, _ in
             requests.append(sort)
             return []
         }
@@ -68,7 +68,7 @@ final class BrowseTests: XCTestCase {
 
     func testOverlappingPagesAdvanceByFetchedRowsAndDeduplicateWithinAPage() async {
         var offsets: [Int32] = []
-        let pages = FilePages { _, offset in
+        let pages = FilePages { _, _, offset in
             offsets.append(offset)
             switch offset {
             case 0: return (0..<60).map(self.file)
@@ -85,6 +85,68 @@ final class BrowseTests: XCTestCase {
         await pages.load(.largest)
         XCTAssertEqual(offsets.last, 0)
         XCTAssertEqual(pages.files.count, 60, "a new sort clears the IDs from the previous pages")
+    }
+
+    func testPickingAKindLoadsItsFilesAndReloadKeepsIt() async {
+        var requests: [Kind?] = []
+        let pages = FilePages { _, kind, _ in
+            requests.append(kind)
+            return []
+        }
+        await pages.load(.newest)
+        await pages.load(.newest, kind: .pdf)
+        await pages.load(.newest, kind: .pdf)
+        await pages.reload(.newest)
+        XCTAssertEqual(requests, [nil, .pdf, .pdf])
+        await pages.load(.newest)
+        XCTAssertEqual(requests.last, .some(nil))
+    }
+
+    func testFolderOpensAsAGridWhenMostlyPictures() {
+        let pictures = (0..<7).map { source($0, .photo) } + (7..<10).map { source($0, .pdf) }
+        XCTAssertTrue(FileListView.prefersGrid(pictures))
+        XCTAssertFalse(FileListView.prefersGrid(Array(pictures.dropFirst())), "6 of 9 is under 70%")
+        XCTAssertTrue(FileListView.prefersGrid([source(0, .screenshot), source(1, .video)]))
+        XCTAssertFalse(FileListView.prefersGrid([]))
+    }
+
+    func testKindPillsNeedTwoKindsAndLeaveOutOther() {
+        XCTAssertEqual(FileListView.kindFilters([.pdf, .photo, .other]), [.photo, .pdf])
+        XCTAssertEqual(FileListView.kindFilters([.photo, .other]), [])
+        XCTAssertEqual(FileListView.kindFilters([]), [])
+    }
+
+    func testFolderRowsSayAppMediaInTheirOwnWordsAndSumUp() {
+        XCTAssertEqual(FolderRow.name(node("Android/media/com.whatsapp/WhatsApp/Media", "WhatsApp")), "WhatsApp")
+        XCTAssertEqual(FolderRow.name(node("", "")), "Top level")
+        XCTAssertEqual(FolderRow.name(node("Download", "Download")), "Download")
+        XCTAssertEqual(FolderRow.summary(node("a", "a", files: 12, subfolders: 3)), "3 folders · 12 files")
+        XCTAssertEqual(FolderRow.summary(node("a", "a", files: 1, bytes: 2048)), "1 file · \(Copy.bytes(2048))")
+    }
+
+    func testFolderPathUsesCoreStepsElseEachPartOfThePath() {
+        let app = "Android/media/com.whatsapp/WhatsApp/Media"
+        XCTAssertEqual(
+            FolderPath.steps(app + "/Images", [FolderBreadcrumb(path: app, label: "WhatsApp"), FolderBreadcrumb(path: app + "/Images", label: "Images")]),
+            [FolderPath.Step(path: app, label: "WhatsApp"), FolderPath.Step(path: app + "/Images", label: "Images")])
+        XCTAssertEqual(
+            FolderPath.steps("DCIM/Camera", []), [FolderPath.Step(path: "DCIM", label: "DCIM"), FolderPath.Step(path: "DCIM/Camera", label: "Camera")])
+        XCTAssertEqual(FolderPath.steps("", []), [FolderPath.Step(path: "", label: "Top level")])
+    }
+
+    func testFolderSortsOfferEveryOrderRecommendedFirst() {
+        XCTAssertEqual(FoldersView.sorts.first, .smart)
+        XCTAssertEqual(Set(FoldersView.sorts.map(FoldersView.label)).count, 5)
+    }
+
+    private func node(_ path: String, _ name: String, files: Int64 = 1, bytes: Int64 = 0, subfolders: Int32 = 0) -> FolderNode {
+        FolderNode(
+            path: path, name: name, files: files, bytes: bytes, latestModified: 0, subfolderCount: subfolders, directFiles: files, isMediaHeavy: false,
+            subtitlePath: nil)
+    }
+
+    private func source(_ id: Int, _ kind: Kind) -> SourceFile {
+        SourceFile(uri: "folder://test/\(id)", name: "\(id)", folder: "test", mime: "", kind: kind, size: 1, modifiedAt: 0, takenAt: nil)
     }
 
     private func file(_ id: Int) -> Store.StoredFile {

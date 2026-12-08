@@ -39,6 +39,25 @@ import XCTest
             FileActions.place(SourceFile(uri: "ph://x", name: "x", folder: "Recents", mime: "", kind: .photo, size: 0, modifiedAt: 0, takenAt: nil)), "Photos")
     }
 
+    func testSelectAllPicksWhatIsShownAndTheTitleSaysHowMuch() {
+        let files = [1, 2, 3].map {
+            SourceFile(uri: "folder://1/\($0)", name: "\($0)", folder: "", mime: "", kind: .pdf, size: Int64($0) * 1024, modifiedAt: 0, takenAt: nil)
+        }
+        let selection = FileSelection()
+        XCTAssertEqual(selection.title("Downloads"), "Downloads")
+        selection.selectAll(files)
+        XCTAssertTrue(selection.active)
+        XCTAssertTrue(selection.allSelected(files))
+        XCTAssertEqual(selection.selectedBytes, 6 * 1024)
+        XCTAssertEqual(selection.title("Downloads"), Words.shared.strings.selectedCountWithSize(n: 3, size: Copy.bytes(6 * 1024)))
+        selection.deselectAll()
+        XCTAssertTrue(selection.active, "still picking")
+        XCTAssertFalse(selection.allSelected(files))
+        XCTAssertEqual(selection.title("Downloads"), Words.shared.strings.selectedCount(n: 0))
+        selection.toggle("folder://1/unknown")
+        XCTAssertEqual(selection.title("Downloads"), Words.shared.strings.selectedCount(n: 1), "no size known, just the count")
+    }
+
     func testNamesCannotEscapeTheFolder() {
         for name in ["", " ", ".", "..", "../secret", "a/b", "a\\b", "a\u{0}b"] { XCTAssertFalse(FileAction.validName(name)) }
         XCTAssertTrue(FileAction.validName("Trip 2026.pdf"))

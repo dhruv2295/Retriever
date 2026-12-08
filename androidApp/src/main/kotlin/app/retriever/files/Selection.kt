@@ -24,6 +24,7 @@ import app.retriever.R
 import app.retriever.core.DeviceWords
 import app.retriever.core.SourceFile
 import app.retriever.core.Words
+import app.retriever.ui.Format
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +44,9 @@ class Selection(private val saved: SavedStateHandle? = null) {
     }
 
     fun clear() = set(null)
+
+    /** Picks every one of [uris] too, starting selecting if it hadn't. */
+    fun selectAll(uris: Collection<String>) = set(_picked.value.orEmpty() + uris)
 
     /** The list reloaded: a file no longer in it can't stay picked. */
     fun keepOnly(present: Collection<String>) {
@@ -67,8 +71,9 @@ internal fun Modifier.picked(on: Boolean, tint: Color): Modifier = background(if
 }
 
 /**
- * The bar while selecting, in place of the screen's own: how many are picked, and Share, Star and Delete for them. [files]
- * is the list on screen; Back ends selecting first. Each action ends it too.
+ * The bar while selecting, in place of the screen's own: how many are picked and their size, Select all (or Deselect all,
+ * once every file is picked), and Share, Star and Delete for them. [files] is the list on screen; Back ends selecting
+ * first. Each action but Select all ends it too.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,13 +87,33 @@ internal fun SelectionBar(
 ) {
     val host = remember { KoinPlatform.getKoinOrNull()?.getOrNull<FileActions>() }
     val chosen = files.filter { it.uri in picked }.distinctBy { it.uri }
+    val bytes = chosen.sumOf { it.size.coerceAtLeast(0) }
+    val uris = files.mapTo(LinkedHashSet()) { it.uri }
+    val allPicked = uris.isNotEmpty() && picked.containsAll(uris)
     BackHandler(onBack = selection::clear)
     TopAppBar(
-        title = { Text(Words.strings.selectedCount(picked.size.toLong())) },
+        title = {
+            Text(
+                if (chosen.isNotEmpty() && bytes > 0) {
+                    Words.strings.selectedCountWithSize(picked.size.toLong(), Format.bytes(bytes))
+                } else {
+                    Words.strings.selectedCount(picked.size.toLong())
+                },
+            )
+        },
         navigationIcon = {
             IconButton(onClick = selection::clear) { Icon(painterResource(R.drawable.ic_close), contentDescription = Words.strings.done) }
         },
         actions = {
+            if (uris.isNotEmpty()) {
+                // Deselecting all keeps selecting, so the next tap picks again.
+                IconButton(onClick = { if (allPicked) selection.start() else selection.selectAll(uris) }) {
+                    Icon(
+                        painterResource(R.drawable.ic_select_all),
+                        contentDescription = if (allPicked) Words.strings.deselectAll else Words.strings.selectAll,
+                    )
+                }
+            }
             if (chosen.isNotEmpty()) {
                 IconButton(onClick = {
                     host?.selectAll(chosen, FileAction.SHARE)

@@ -85,6 +85,8 @@ data class HomeUi(
     /** What Retriever may read; [Access.ALL] until the service answers, so nothing offers more on a guess. */
     val access: Access = Access.ALL,
     val widenAccessOfferDismissed: Boolean = false,
+    /** The searches the person saved, the latest saved first. */
+    val savedSearches: List<String> = emptyList(),
 ) {
     fun withCounts(c: Store.Counts): HomeUi = copy(counts = c.byKind, progress = c.progress)
 
@@ -170,6 +172,7 @@ class HomeViewModel(
         launch { retriever.readingStatus().collect { s -> _ui.update { it.copy(readingStatus = s) } } }
         launch { retriever.counts().collect { c -> _ui.update { it.withCounts(c) } } }
         launch { retriever.suggestions().collect { s -> _ui.update { it.copy(suggestions = s) } } }
+        launch { retriever.savedSearches().collect { s -> _ui.update { it.copy(savedSearches = s) } } }
         // The faces pass tells people() after each photo it groups, so the count to go follows it.
         launch {
             retriever.people().collect { p ->
@@ -265,6 +268,14 @@ class HomeViewModel(
     }
 
     fun dismissCaughtUp() = launchCatching { retriever.dismissCaughtUp() }
+
+    /** A saved search's X: gone from the strip at once; [restoreSavedSearch] is its Undo. */
+    fun removeSavedSearch(phrase: String) {
+        _ui.update { it.copy(savedSearches = it.savedSearches - phrase) }
+        launchCatching { retriever.removeSavedSearch(phrase) }
+    }
+
+    fun restoreSavedSearch(phrase: String) = launchCatching { retriever.saveSearch(phrase) }
 
     /** The one-time card's Notify me: one notice once everything is searchable. */
     fun requestCaughtUpNotice() = launchCatching { retriever.requestCaughtUpNotice() }

@@ -498,4 +498,19 @@ final class HomeModelTests: XCTestCase {
     private static func collectionView(in view: UIView) -> UICollectionView? {
         (view as? UICollectionView) ?? view.subviews.lazy.compactMap(collectionView(in:)).first
     }
+
+    /// Free up space's Smart select picks all but one file in each group, and never a whole group.
+    func testSmartSelectKeepsOneFileInEachGroup() {
+        func shot(_ name: String, at: Int64, size: Int64) -> SourceFile {
+            SourceFile(uri: "ph://\(name)", name: name, folder: "", mime: "image/jpeg", kind: .photo, size: size, modifiedAt: 0, takenAt: KotlinLong(value: at))
+        }
+        let burst = [shot("a", at: 1, size: 5), shot("b", at: 2, size: 9), shot("c", at: 3, size: 9)]
+        let pair = [shot("d", at: 7, size: 1), shot("e", at: 7, size: 1)]
+        let lone = [shot("f", at: 9, size: 1)]
+        let groups = [burst, pair, lone]
+        XCTAssertEqual(DuplicatesView.smartPick(groups, keep: .oldest), ["ph://b", "ph://c", "ph://e"])
+        XCTAssertEqual(DuplicatesView.smartPick(groups, keep: .newest), ["ph://a", "ph://b", "ph://d"])
+        XCTAssertEqual(DuplicatesView.smartPick(groups, keep: .largest), ["ph://a", "ph://c", "ph://e"], "a tie keeps the older")
+    }
+
 }

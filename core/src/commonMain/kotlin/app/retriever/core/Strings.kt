@@ -1348,7 +1348,7 @@ interface Strings {
     /** iOS: picker label */
     val sortBy: String
 
-    /** iOS: toolbar menu label */
+    /** both apps: toolbar sort menu label (Android: a folder's Sort button) */
     val sortMenu: String
 
     /** iOS: alert button */
@@ -1671,6 +1671,183 @@ interface Strings {
 
     /** iOS: progress label */
     val downloadingFromICloud: String
+
+    // FolderExplorer
+
+    /** Android: folder sort option; most recently changed first */
+    val sortRecent: String
+
+    /** Android: folder sort option; folders holding the most files first */
+    val sortMostFiles: String
+
+    /** Android: folder sort option; Retriever's own order */
+    val sortSmart: String
+
+    /** Android: toggle label; show items as a grid */
+    val gridView: String
+
+    /** Android: toggle label; show items as a list */
+    val listView: String
+
+    /** Android: selection action */
+    val selectAll: String
+
+    /** Android: selection action */
+    val deselectAll: String
+
+    /** Android: the bar's title while files are selected, with their total size */
+    fun selectedCountWithSize(n: Long, size: String): String
+
+    /** Android: a folder row's subtitle; zero parts are left out, "0 files" only when the folder is empty */
+    fun folderSummary(subfolders: Int, files: Long, size: String): String
+
+    /** Android: folder action; search only inside this folder */
+    val searchInFolder: String
+
+    /** Android: search chip naming the folder the search is limited to */
+    fun inFolderChip(folder: String): String
+
+    /** Android: folder action */
+    val processFolderFirst: String
+
+    /** Android: snackbar after processFolderFirst */
+    val folderPrioritized: String
+
+    // Viewer
+
+    /** Android: tab or sheet title for the text found in a photo */
+    val textInPhoto: String
+
+    /** Android: button; copies all the text found in a photo */
+    val copyAllText: String
+
+    /** Android: snackbar */
+    val textCopied: String
+
+    /** Android: empty message */
+    val noTextInPhoto: String
+
+    /** Android: PDF viewer action */
+    val searchInPdf: String
+
+    /** Android: PDF viewer action / dialog title */
+    val goToPage: String
+
+    /** Android: the go-to-page field's hint; the PDF's page range */
+    fun pageRangeHint(count: Int): String
+
+    /** Android: confirm button of the go-to-page dialog */
+    val goAction: String
+
+    /** Android: video viewer section title; where the search matched in the video */
+    val momentsInVideo: String
+
+    /** Android: file action; process this file ahead of the rest */
+    val processNow: String
+
+    /** Android: snackbar after processNow */
+    val filePrioritized: String
+
+    /** Android: photo viewer section title */
+    val peopleInPhoto: String
+
+    // SearchFilters
+
+    /** Android: search sort option */
+    val sortRelevance: String
+
+    /** Android: date filter option; no date limit */
+    val anyTime: String
+
+    /** Android: date filter option */
+    val last7Days: String
+
+    /** Android: date filter option */
+    val last30Days: String
+
+    /** Android: date filter option */
+    val thisYear: String
+
+    /** Android: filter chip */
+    val filterDate: String
+
+    /** Android: button that resets one filter; not clear (which erases history) */
+    val clearFilter: String
+
+    /** Android: search action */
+    val saveSearch: String
+
+    /** Android: search action */
+    val removeSavedSearch: String
+
+    /** Android: Home section title */
+    val savedSearches: String
+
+    /** Android: snackbar after saveSearch */
+    val searchSaved: String
+
+    /** Android: snackbar after removeSavedSearch */
+    val searchRemoved: String
+
+    // Duplicates and similar shots
+
+    /** Android: Duplicates tab */
+    val exactCopies: String
+
+    /** Android: Duplicates tab */
+    val similarShots: String
+
+    /** Android: menu title; pick which copy in each group to keep */
+    val smartSelect: String
+
+    /** Android: smart-select option */
+    val keepOldest: String
+
+    /** Android: smart-select option */
+    val keepNewest: String
+
+    /** Android: smart-select option */
+    val keepLargest: String
+
+    /** Android: button */
+    val clearSelection: String
+
+    /** Android: progress title */
+    val lookingForSimilarShots: String
+
+    /** Android: empty title */
+    val noSimilarShotsFound: String
+
+    /** Android: empty message when photos aren't processed with search by description yet */
+    val similarShotsHint: String
+
+    /** Android: group header */
+    fun similarShotsCount(n: Long): String
+
+    // Widget
+
+    /** Android: the search widget's field hint */
+    val widgetSearchHint: String
+
+    /** Android: the search widget's description in the widget picker */
+    val widgetDescription: String
+
+    // Document viewer
+
+    /** Document viewer: toggle label for the formatted/rendered presentation */
+    val renderedView: String
+
+    /** Document viewer: toggle label for the raw source text */
+    val rawView: String
+
+    /** Document viewer: action/hint for searching within the open document */
+    val searchInDoc: String
+
+    /** Document viewer: action to copy the document's text */
+    val copyDocument: String
+
+    /** Document viewer: notice that only the beginning of a large file is shown */
+    val previewTruncated: String
 }
 
 /**

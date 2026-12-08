@@ -215,4 +215,89 @@ class BrowseViewModelTest {
         vm.rename("Asha")
         assertEquals("Asha", retriever.people().first { p -> p.any { it.name != null } }.single().name)
     }
+
+    private fun inFolder(name: String, kind: Kind, folder: String = "Mixed") = testFile(name, kind).copy(uri = "content://test/$folder/$name", folder = folder)
+
+    private fun folderRoute(folder: String = "Mixed") = BrowseRoute(title = folder, folder = folder)
+
+    @Test fun aMixedFolderNarrowsToOneKindAndKeepsIt() = runTest {
+        val retriever = testRetriever(
+            listOf(inFolder("a.jpg", Kind.PHOTO), inFolder("b.pdf", Kind.PDF), inFolder("c.pdf", Kind.PDF), inFolder("d.jpg", Kind.PHOTO, "Mixed/Sub")),
+        ).also { it.indexBatch(1.minutes) }
+        val saved = SavedStateHandle()
+        val vm = BrowseViewModel(retriever, saved, folderRoute())
+        assertEquals(setOf(Kind.PHOTO, Kind.PDF), vm.folderKinds.first { it.isNotEmpty() })
+        assertEquals(setOf("a.jpg", "b.pdf", "c.pdf"), vm.uiState.first { it.files.size == 3 }.files.map { it.file.name }.toSet())
+        val sub = vm.subfolders.first { it != null }!!.single()
+        assertEquals("Mixed/Sub" to 1L, sub.path to sub.files)
+
+        vm.setKindFilter(Kind.PDF)
+        val pdfs = vm.uiState.first { it.kindFilter == Kind.PDF && !it.loading && it.files.isNotEmpty() }
+        assertEquals(setOf("b.pdf", "c.pdf"), pdfs.files.map { it.file.name }.toSet())
+
+        val again = BrowseViewModel(retriever, saved, folderRoute())
+        assertEquals(Kind.PDF, again.uiState.value.kindFilter)
+        again.setKindFilter(null)
+        assertEquals(3, again.uiState.first { it.kindFilter == null && it.files.size == 3 }.files.size)
+    }
+
+    @Test fun aFolderOfPicturesOpensAsAGridUntilListIsPicked() = runTest {
+        val retriever = testRetriever(List(4) { inFolder("p$it.jpg", Kind.PHOTO, "Camera") } + inFolder("notes.pdf", Kind.PDF, "Camera"))
+            .also { it.indexBatch(1.minutes) }
+        val saved = SavedStateHandle()
+        val vm = BrowseViewModel(retriever, saved, folderRoute("Camera"))
+        vm.uiState.first { it.files.size == 5 }
+        assertTrue(vm.showGrid.first { it })
+        assertNull(vm.viewMode.value)
+
+        vm.toggleViewMode()
+        assertFalse(vm.showGrid.first { !it })
+        assertEquals(ViewMode.LIST, vm.viewMode.value)
+        assertEquals(ViewMode.LIST, BrowseViewModel(retriever, saved, folderRoute("Camera")).viewMode.value)
+    }
+
+    @Test fun autoGridNeedsMostlyPictures() {
+        fun stored(kind: Kind, i: Int) = Store.StoredFile(i.toLong(), testFile("f$i", kind), 0, FileState.INDEXED, true)
+        val sevenOfTen = List(7) { stored(Kind.PHOTO, it) } + List(3) { stored(Kind.PDF, 10 + it) }
+        assertTrue(autoGrid(sevenOfTen, emptySet()))
+        assertFalse(autoGrid(sevenOfTen.drop(1), emptySet()))
+        assertTrue(autoGrid(emptyList(), setOf(Kind.PHOTO, Kind.VIDEO)))
+        assertFalse(autoGrid(emptyList(), setOf(Kind.PHOTO, Kind.DOC)))
+        assertFalse(autoGrid(emptyList(), emptySet()))
+    }
+
+    @Test fun aFolderOfDocumentsIsAList() = runTest {
+        val retriever = testRetriever(listOf(inFolder("a.pdf", Kind.PDF), inFolder("b.jpg", Kind.PHOTO))).also { it.indexBatch(1.minutes) }
+        val vm = BrowseViewModel(retriever, SavedStateHandle(), folderRoute())
+        val seen = mutableListOf<Boolean>()
+        val watch = backgroundScope.launch { vm.showGrid.collect { seen += it } }
+        vm.uiState.first { it.files.size == 2 }
+        advanceUntilIdle()
+        watch.cancel()
+        assertTrue("never a grid: $seen", seen.none { it })
+    }
+
+    @Test fun selectAllPicksEveryLoadedFile() = runTest {
+        val retriever = testRetriever(files).also { it.indexBatch(1.minutes) }
+        val vm = BrowseViewModel(retriever, SavedStateHandle(), args())
+        val uris = vm.uiState.first { it.files.size == 2 }.files.map { it.file.uri }
+        vm.selection.start(uris.first())
+        vm.selection.selectAll(uris)
+        assertEquals(uris.toSet(), vm.selection.picked.value)
+        vm.selection.start()
+        assertEquals(emptySet<String>(), vm.selection.picked.value)
+    }
+
+    @Test fun prioritizingAFolderSaysSo() = runTest {
+        val retriever = testRetriever(listOf(inFolder("a.pdf", Kind.PDF)))
+        val vm = BrowseViewModel(retriever, SavedStateHandle(), folderRoute())
+        var woken = 0
+        vm.indexNow = { woken++ }
+        vm.prioritize("Mixed")
+        assertEquals("Processing this folder next", vm.notice.first { it != null })
+        assertEquals(1, woken)
+        vm.noticeShown()
+        assertNull(vm.notice.value)
+        assertNull(vm.failure.value)
+    }
 }

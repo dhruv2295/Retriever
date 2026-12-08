@@ -1,5 +1,6 @@
 package app.retriever.viewer
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.retriever.R
@@ -48,8 +50,10 @@ internal fun starFitsInBar(screenWidthDp: Int) = screenWidthDp >= STAR_IN_BAR_DP
 class PaneExpand(val expanded: Boolean, val toggle: () -> Unit)
 
 /**
- * Every viewer's bar: Back (or [navigationIcon]), the filename over an optional [subtitle], then Share, Star and the
- * file menu. [onBack] also closes the viewer when its file is deleted or renamed away.
+ * Every viewer's bar: Back (or [navigationIcon]), the filename over an optional [subtitle], then the viewer's own
+ * [extraActions], Share, Star and the file menu. [onBack] also closes the viewer when its file is deleted or renamed away.
+ * [onSubtitleClick] makes the subtitle a button, said as [subtitleClickLabel]. [similar] adds Find similar: in the bar
+ * where Star fits there too, else in the menu.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,18 +69,31 @@ internal fun ViewerTopBar(
     },
     /** Set for a document or PDF beside its list; null when the viewer has the window anyway. */
     pane: PaneExpand? = null,
+    onSubtitleClick: (() -> Unit)? = null,
+    subtitleClickLabel: String? = null,
+    similar: (() -> Unit)? = null,
+    extraActions: @Composable RowScope.() -> Unit = {},
 ) {
     TopAppBar(
         title = {
             Column {
                 Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 subtitle?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = onSubtitleClick?.let { click ->
+                            Modifier.clickable(onClickLabel = subtitleClickLabel, role = Role.Button, onClick = click)
+                        } ?: Modifier,
+                    )
                 }
             }
         },
         navigationIcon = navigationIcon,
         actions = {
+            extraActions()
             pane?.let { pane ->
                 IconButton(onClick = pane.toggle) {
                     if (pane.expanded) {
@@ -86,14 +103,14 @@ internal fun ViewerTopBar(
                     }
                 }
             }
-            ViewerActions(uri, stars, onBack)
+            ViewerActions(uri, stars, onBack, similar)
         },
         colors = colors,
     )
 }
 
 @Composable
-private fun RowScope.ViewerActions(uri: String, stars: Starring, onDeleted: () -> Unit) {
+private fun RowScope.ViewerActions(uri: String, stars: Starring, onDeleted: () -> Unit, similar: (() -> Unit)?) {
     val retriever = remember { KoinPlatform.getKoinOrNull()?.getOrNull<Retriever>() }
     val host: FileActions = koinInject()
     var file by remember(uri) { mutableStateOf<SourceFile?>(null) }
@@ -103,12 +120,16 @@ private fun RowScope.ViewerActions(uri: String, stars: Starring, onDeleted: () -
     IconButton(enabled = file != null, onClick = { file?.let { host.select(it, FileAction.SHARE) {} } }) {
         Icon(painterResource(R.drawable.ic_share), contentDescription = Words.strings.share)
     }
-    if (starFitsInBar(with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value.toInt() })) StarButton(on) { stars.toggle(uri) }
+    val wide = starFitsInBar(with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value.toInt() })
+    if (wide && similar != null) {
+        IconButton(onClick = similar) { Icon(painterResource(R.drawable.ic_image_search), contentDescription = Words.strings.findSimilar) }
+    }
+    if (wide) StarButton(on) { stars.toggle(uri) }
     PressMenu(content = { open ->
         IconButton(enabled = file != null, onClick = open) { Icon(painterResource(R.drawable.ic_more_vert), contentDescription = Words.strings.moreOptions) }
     }) { dismiss ->
         val shown = file ?: return@PressMenu
-        FileActionItems(shown, dismiss, starred = on, onStar = { stars.set(uri, it) }, onDeleted = onDeleted)
+        FileActionItems(shown, dismiss, starred = on, onStar = { stars.set(uri, it) }, onDeleted = onDeleted, similar = similar.takeUnless { wide })
     }
 }
 

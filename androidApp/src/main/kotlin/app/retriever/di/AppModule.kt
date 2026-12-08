@@ -94,6 +94,7 @@ import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.concurrent.ConcurrentHashMap
 
 /** The app-wide coroutine scope, for work that must outlive a screen (setup, Tune again, Pause) and stay off the main thread. */
 val AppScope = named("app")
@@ -232,6 +233,7 @@ val appModule = module {
             faceReader = androidContext().let { app ->
                 AndroidFaceReader(app) { app.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered }
             },
+            appLabel = appLabels(androidContext().packageManager),
         )
     }
 
@@ -288,4 +290,17 @@ val appModule = module {
     viewModel { HomeViewModel(get(), get(), get(), get(AppScope)) }
     viewModelOf(::DocViewModel)
     viewModelOf(::PlayerViewModel)
+}
+
+/**
+ * An installed app's own name for its package, as the launcher shows it, naming its Android/media folder; null for an
+ * app that is gone or not visible to this one. Each package is asked once a process, as each ask is a call to the system.
+ */
+internal fun appLabels(pm: PackageManager): (String) -> String? {
+    val names = ConcurrentHashMap<String, String>()
+    return { pkg ->
+        names.getOrPut(pkg) {
+            runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault("")
+        }.ifEmpty { null }
+    }
 }

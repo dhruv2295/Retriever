@@ -2,33 +2,37 @@ package app.retriever.viewer
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -46,7 +50,6 @@ import app.retriever.nav.Route
 import app.retriever.starred.StarFailureEffect
 import app.retriever.starred.StarHolder
 import app.retriever.ui.components.EmptyState
-import app.retriever.ui.components.contentPaddingFor
 import app.retriever.ui.components.nameHighlighted
 import app.retriever.ui.components.readingWidth
 import app.retriever.ui.tabular
@@ -54,38 +57,129 @@ import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 
-/** The in-app reader: the text the index holds for a document, opened on the paragraph that matched. */
+/**
+ * The in-app reader: a text file in its own format (Markdown, HTML, CSV, JSON, code) read straight from the file, or the
+ * text the index holds for an office document, opened on the paragraph that matched. Find, formatted/raw and Copy sit
+ * in the bar.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DocScreen(route: DocRoute, onBack: () -> Unit, replace: (Route) -> Unit, modifier: Modifier = Modifier, pane: PaneExpand? = null) {
     val context = LocalContext.current
-    val ui by koinViewModel<DocViewModel> { parametersOf(route) }.ui.collectAsStateWithLifecycle()
+    val vm = koinViewModel<DocViewModel> { parametersOf(route) }
+    val ui by vm.ui.collectAsStateWithLifecycle()
     val stars = koinViewModel<StarHolder>().stars
     val snackbar = remember { SnackbarHostState() }
     StarFailureEffect(stars, snackbar)
+    LaunchedEffect(vm) { vm.messages.collect { snackbar.showSnackbar(it) } }
     val openWith = { Opener.view(context, route.uri, route.mime) }
+    val reader = rememberDocReader(route.uri)
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val copy = { text: String ->
+        scope.launch { copyText(clipboard, route.name, text, snackbar) }
+        Unit
+    }
     Scaffold(
         modifier = modifier,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            ViewerTopBar(route.name, route.uri, stars, onBack, pane = pane)
+            Column {
+                ViewerTopBar(route.name, route.uri, stars, onBack, pane = pane, extraActions = { DocActions(ui, reader, copy) })
+                if (reader.finding && docText(ui) != null) {
+                    FindField(reader.draft, onChange = { reader.draft = it }, placeholder = Words.strings.searchInDoc, onClose = reader::toggleFind)
+                }
+            }
         },
         bottomBar = { ViewerStepBar(route.uri, replace) },
-    ) { padding -> DocContent(ui, padding, openWith) }
+    ) { padding -> DocContent(ui, padding, openWith, onProcessNow = vm::processNow, rawMode = reader.rawMode, find = reader.find) }
+}
+
+/** The reader's own controls, kept across rotation: formatted or raw, and Find with what is typed in it. */
+@Stable
+internal class DocReader(raw: MutableState<Boolean>, finding: MutableState<Boolean>, draft: MutableState<String>) {
+    var rawMode by raw
+    var finding by finding
+    var draft by draft
+
+    /** What Find searches for; empty while Find is closed. */
+    val find: String get() = if (finding) draft.trim() else ""
+
+    fun toggleFind() {
+        finding = !finding
+        if (!finding) draft = ""
+    }
 }
 
 @Composable
-internal fun DocContent(ui: DocUi, padding: PaddingValues, openWith: () -> Unit) {
+internal fun rememberDocReader(uri: String): DocReader {
+    // The reader opens formatted, with Find closed.
+    val raw = rememberSaveable(uri) { mutableStateOf(false) }
+    val finding = rememberSaveable(uri) { mutableStateOf(false) }
+    val draft = rememberSaveable(uri) { mutableStateOf("") }
+    return remember(raw, finding, draft) { DocReader(raw, finding, draft) }
+}
+
+/** The document's whole text, for Copy; null until there is some. */
+internal fun docText(ui: DocUi): String? = when (ui) {
+    is DocUi.Rich -> ui.rawText
+    is DocUi.Text -> ui.paragraphs.joinToString("\n\n")
+    else -> null
+}
+
+/** Find in document, formatted/raw (a code icon while formatted, an eye while raw) and Copy text, once there is text. */
+@Composable
+internal fun RowScope.DocActions(ui: DocUi, reader: DocReader, onCopy: (String) -> Unit) {
+    val text = docText(ui) ?: return
+    IconButton(onClick = reader::toggleFind) { Icon(painterResource(R.drawable.ic_search), contentDescription = Words.strings.searchInDoc) }
+    if (ui is DocUi.Rich && ui.kind.supportsRawToggle) {
+        IconButton(onClick = { reader.rawMode = !reader.rawMode }) {
+            if (reader.rawMode) {
+                Icon(painterResource(R.drawable.ic_visibility), contentDescription = Words.strings.renderedView)
+            } else {
+                Icon(painterResource(R.drawable.ic_code), contentDescription = Words.strings.rawView)
+            }
+        }
+    }
+    IconButton(onClick = { onCopy(text) }) { Icon(painterResource(R.drawable.ic_content_copy), contentDescription = Words.strings.copyDocument) }
+}
+
+/**
+ * [onProcessNow]: read the file next, offered first for a file still waiting; without it, opening elsewhere is.
+ * [rawMode]: a rich document's source instead of its formatted view. [find]: Find's text, marked instead of the search
+ * the file was opened from.
+ */
+@Composable
+internal fun DocContent(
+    ui: DocUi,
+    padding: PaddingValues,
+    openWith: () -> Unit,
+    onProcessNow: (() -> Unit)? = null,
+    rawMode: Boolean = false,
+    find: String = "",
+) {
     when (ui) {
         DocUi.Loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 
         DocUi.NotReadYet -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-            EmptyState(
-                Words.strings.notProcessedThisYet,
-                Words.strings.waitingItsTurn,
-                R.drawable.ic_history,
-                action = Words.strings.openInAnotherApp to openWith,
-            )
+            if (onProcessNow == null) {
+                EmptyState(
+                    Words.strings.notProcessedThisYet,
+                    Words.strings.waitingItsTurn,
+                    R.drawable.ic_history,
+                    action = Words.strings.openInAnotherApp to openWith,
+                )
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EmptyState(
+                        Words.strings.notProcessedThisYet,
+                        Words.strings.waitingItsTurn,
+                        R.drawable.ic_history,
+                        action = Words.strings.processNow to onProcessNow,
+                    )
+                    OutlinedButton(onClick = openWith) { Text(Words.strings.openInAnotherApp) }
+                }
+            }
         }
 
         DocUi.Empty -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -107,58 +201,55 @@ internal fun DocContent(ui: DocUi, padding: PaddingValues, openWith: () -> Unit)
             )
         }
 
-        is DocUi.Text -> {
-            var at by rememberSaveable { mutableIntStateOf(ui.matchIndex) }
-            val list = rememberLazyListState(initialFirstVisibleItemIndex = at)
-            val scope = rememberCoroutineScope()
-            val mark = MaterialTheme.colorScheme.primaryContainer
-            val style = remember(mark) { SpanStyle(background = mark, fontWeight = FontWeight.Bold) }
-            val bar = ui.matches.isNotEmpty()
-            // Lines kept to a readable measure on a tablet or a wide pane; the gutters still scroll the text.
-            Box(Modifier.fillMaxSize()) {
-                SelectionContainer {
-                    LazyColumn(
-                        state = list,
-                        contentPadding = contentPaddingFor(padding, if (bar) 88.dp else 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        items(ui.paragraphs) { text ->
-                            val shown = remember(text, ui.query, style) { nameHighlighted(text, ui.query, style) }
-                            Text(shown, Modifier.readingWidth(680.dp).padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                }
-                if (bar) {
-                    MatchBar(ui.matches, at, { step ->
-                        // From the reader's place after a hand scroll; while the last match is on screen, from it, since the
-                        // end of the list can't scroll a match to the top.
-                        val from = if (list.layoutInfo.visibleItemsInfo.any { it.index == at }) at else list.firstVisibleItemIndex
-                        stepMatch(ui.matches, from, step)?.let {
-                            at = it
-                            scope.launch { list.animateScrollToItem(it) }
-                        }
-                    }, Modifier.align(Alignment.BottomCenter).padding(bottom = padding.calculateBottomPadding()))
-                }
+        is DocUi.Rich -> Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) { RichDoc(ui, padding, rawMode, find) }
+
+        is DocUi.Text -> Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) { IndexedText(ui, padding, find) }
+    }
+}
+
+/** The index's text in paragraphs at a readable measure, under its section headings (an office file's slides and sheets). */
+@Composable
+private fun IndexedText(ui: DocUi.Text, padding: PaddingValues, find: String) {
+    val finder = remember(find) { DocFinder(find) }
+    val matches = remember(ui, finder) { if (find.isBlank()) ui.matches else ui.paragraphs.indices.filter { finder.hits(ui.paragraphs[it]) } }
+    val colors = MaterialTheme.colorScheme
+    val mark = colors.primaryContainer
+    val style = remember(mark) { SpanStyle(background = mark, fontWeight = FontWeight.Bold) }
+    FindableList(ui.paragraphs.size, matches, ui.matchIndex, padding, find.isNotBlank(), "text", spacing = 16.dp) { i, _ ->
+        val text = ui.paragraphs[i]
+        val shown = remember(text, ui.query, finder, style) {
+            if (find.isBlank()) nameHighlighted(text, ui.query, style) else finder.marked(text, style)
+        }
+        val section = ui.sections.getOrNull(i)?.takeIf { it.isNotBlank() && it != ui.sections.getOrNull(i - 1) }
+        Column(Modifier.readingWidth(680.dp).padding(horizontal = 16.dp)) {
+            if (section != null) {
+                Text(
+                    section.replaceFirstChar { it.titlecase() },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.primary,
+                    modifier = Modifier.padding(top = if (i == 0) 0.dp else 8.dp),
+                )
+                HorizontalDivider(Modifier.padding(top = 4.dp, bottom = 8.dp), color = colors.outlineVariant)
             }
+            Text(shown, style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
 
-/** "Match 2 of 5" with Previous and Next, so a long document is read match by match. */
+/** The floating pill of the readers' match steppers: [label] between Previous ([step] -1) and Next (1). */
 @Composable
-private fun MatchBar(matches: List<Int>, at: Int, step: (Int) -> Unit, modifier: Modifier = Modifier) {
-    val position = matches.indexOf(at) + 1
+internal fun MatchPill(label: String, canStep: Boolean, step: (Int) -> Unit, modifier: Modifier = Modifier) {
     Surface(modifier.padding(16.dp), shape = MaterialTheme.shapes.extraLarge, tonalElevation = 3.dp, shadowElevation = 3.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { step(-1) }, enabled = matches.size > 1) {
+            IconButton(onClick = { step(-1) }, enabled = canStep) {
                 Icon(painterResource(R.drawable.ic_expand_less), contentDescription = Words.strings.previousMatch)
             }
             Text(
-                if (position > 0) Words.strings.matchOf(position, matches.size) else Words.strings.matchCount(matches.size.toLong()),
+                label,
                 style = MaterialTheme.typography.labelLarge.tabular(),
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
-            IconButton(onClick = { step(1) }, enabled = matches.size > 1) {
+            IconButton(onClick = { step(1) }, enabled = canStep) {
                 Icon(painterResource(R.drawable.ic_expand_more), contentDescription = Words.strings.nextMatch)
             }
         }

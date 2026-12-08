@@ -1549,4 +1549,125 @@ internal object French : Strings {
     override val onlyInICloudNow = "Le fichier est peut-être uniquement dans iCloud, et il n’y a pas de connexion pour le moment."
 
     override val downloadingFromICloud = "Téléchargement depuis iCloud"
+
+    // FolderExplorer
+    override val sortRecent = "Récents"
+
+    override val sortMostFiles = "Le plus de fichiers"
+
+    override val sortSmart = "Recommandé"
+
+    override val gridView = "Vue en grille"
+
+    override val listView = "Vue en liste"
+
+    override val selectAll = "Tout sélectionner"
+
+    override val deselectAll = "Tout désélectionner"
+
+    override fun selectedCountWithSize(n: Long, size: String) = "${selectedCount(n)} · $size"
+
+    override fun folderSummary(subfolders: Int, files: Long, size: String) = listOfNotNull(
+        plural(subfolders.toLong(), "dossier").takeIf { subfolders > 0 },
+        files(files).takeIf { files > 0 || subfolders == 0 },
+        size.ifEmpty { null },
+    ).joinToString(" · ")
+
+    override val searchInFolder = "Rechercher dans ce dossier"
+
+    override fun inFolderChip(folder: String) = "Dans$NBSP: $folder"
+
+    override val processFolderFirst = "Traiter ce dossier en premier"
+
+    override val folderPrioritized = "Ce dossier sera traité ensuite"
+
+    // Viewer
+    override val textInPhoto = "Texte"
+
+    override val copyAllText = "Tout copier"
+
+    override val textCopied = "Texte copié"
+
+    override val noTextInPhoto = "Aucun texte trouvé dans cette photo"
+
+    override val searchInPdf = "Rechercher dans le PDF"
+
+    override val goToPage = "Aller à la page"
+
+    override fun pageRangeHint(count: Int) = "1 – ${formatCount(count.toLong())}"
+
+    override val goAction = "Aller"
+
+    override val momentsInVideo = "Moments correspondants"
+
+    override val processNow = "Traiter maintenant"
+
+    override val filePrioritized = "Ce fichier sera traité ensuite"
+
+    override val peopleInPhoto = "Personnes sur cette photo"
+
+    // SearchFilters
+    override val sortRelevance = "Les plus pertinents"
+
+    override val anyTime = "Toutes les dates"
+
+    override val last7Days = "7 derniers jours"
+
+    override val last30Days = "30 derniers jours"
+
+    override val thisYear = "Cette année"
+
+    override val filterDate = "Date"
+
+    override val clearFilter = "Effacer"
+
+    override val saveSearch = "Enregistrer la recherche"
+
+    override val removeSavedSearch = "Retirer la recherche enregistrée"
+
+    override val savedSearches = "Recherches enregistrées"
+
+    override val searchSaved = "Recherche enregistrée dans Accueil"
+
+    override val searchRemoved = "Retirée des recherches enregistrées"
+
+    // Duplicates and similar shots
+    override val exactCopies = "Copies exactes"
+
+    override val similarShots = "Photos similaires"
+
+    override val smartSelect = "Sélection intelligente"
+
+    override val keepOldest = "Garder la plus ancienne"
+
+    override val keepNewest = "Garder la plus récente"
+
+    override val keepLargest = "Garder la plus volumineuse"
+
+    override val clearSelection = "Effacer la sélection"
+
+    override val lookingForSimilarShots = "Recherche de photos similaires…"
+
+    override val noSimilarShotsFound = "Aucune photo similaire trouvée"
+
+    override val similarShotsHint =
+        "Traitez les photos avec la «${NBSP}recherche par description$NBSP» pour trouver les rafales et les photos presque identiques."
+
+    override fun similarShotsCount(n: Long) = plural(n, "photo similaire", "photos similaires")
+
+    // Widget
+    override val widgetSearchHint = "Rechercher dans vos fichiers…"
+
+    override val widgetDescription = "Recherchez vos photos, captures d’écran, documents et vidéos sur l’appareil"
+
+    // Document viewer
+    override val renderedView = "Vue mise en forme"
+
+    override val rawView = "Source brute"
+
+    override val searchInDoc = "Rechercher dans le document"
+
+    override val copyDocument = "Copier le texte"
+
+    override val previewTruncated = "Affichage du début d’un fichier volumineux"
 }

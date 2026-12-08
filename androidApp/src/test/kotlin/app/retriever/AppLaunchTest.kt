@@ -2,6 +2,7 @@ package app.retriever
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import android.os.Environment
 import android.os.Looper
 import android.os.StrictMode
@@ -20,6 +21,7 @@ import app.retriever.indexing.IndexService
 import app.retriever.indexing.Notifications
 import app.retriever.indexing.ReadingService
 import app.retriever.search.RecentShortcuts
+import app.retriever.widget.SearchWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -112,6 +114,37 @@ class AppLaunchTest {
         for (blank in listOf("", "   ")) {
             val empty = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra(RecentShortcuts.EXTRA, blank)
             ActivityScenario.launch<MainActivity>(empty).use { scenario -> scenario.onActivity { assertNull(it.searchRequest) } }
+        }
+        // An image shared to Retriever opens Search with its address, once: not on a recreation, nor relaunched from Recents.
+        val photo = "content://media/external/images/media/7"
+        val shared = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("image/jpeg")
+            .putExtra(Intent.EXTRA_STREAM, Uri.parse(photo))
+        ActivityScenario.launch<MainActivity>(shared).use { scenario ->
+            scenario.onActivity { assertEquals(1 to photo, it.photoSearchRequest) }
+            scenario.recreate()
+            scenario.onActivity { assertNull(it.photoSearchRequest) }
+        }
+        ActivityScenario.launch<MainActivity>(Intent(shared).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)).use { scenario ->
+            scenario.onActivity { assertNull(it.photoSearchRequest) }
+        }
+        // The widget's pill opens an empty Search (the keyboard up) and its star opens Starred, once each.
+        val widgetSearch = Intent(app, MainActivity::class.java).setAction(SearchWidgetProvider.ACTION_OPEN_SEARCH)
+        ActivityScenario.launch<MainActivity>(widgetSearch).use { scenario ->
+            scenario.onActivity {
+                assertEquals(1 to "", it.searchRequest)
+                assertEquals(0, it.openStarredRequest)
+            }
+            scenario.recreate()
+            scenario.onActivity { assertNull(it.searchRequest) }
+        }
+        val widgetStarred = Intent(app, MainActivity::class.java).setAction(SearchWidgetProvider.ACTION_OPEN_STARRED)
+        ActivityScenario.launch<MainActivity>(widgetStarred).use { scenario ->
+            scenario.onActivity {
+                assertEquals(1, it.openStarredRequest)
+                assertNull(it.searchRequest)
+            }
+            scenario.recreate()
+            scenario.onActivity { assertEquals(0, it.openStarredRequest) }
         }
         // A notification Resume starts once while the activity is visible. Recreating its retained intent must not
         // undo a subsequent user Pause, even though it still carries the Resume action.

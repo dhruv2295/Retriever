@@ -32,6 +32,15 @@
          everything works with a mouse and keyboard (right click opens a file's menu, Ctrl+F searches, Esc goes back). -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <!-- Apps people open from the launcher are visible, so an app's Android/media folder shows under its own name
+         (PackageManager.getApplicationLabel); no QUERY_ALL_PACKAGES. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <!-- Backups carry settings and stars as key-value data (StateBackupAgent): a full backup kills the running app.
          The rules still govern restoring a full backup made before, and leave out the index and the model. -->
     <application
@@ -42,7 +51,7 @@
         android:localeConfig="@xml/locales_config"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="Retriever"
+        android:label="${appLabel}"
         android:theme="@style/Theme.Retriever.Starting"
         android:enableOnBackInvokedCallback="true"
         tools:targetApi="33"
@@ -69,6 +78,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Share an image to Retriever: Search opens with the photos and screenshots that look like it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
@@ -76,6 +91,22 @@
         <receiver
             android:name=".indexing.PauseReceiver"
             android:exported="false" />
+        <!-- The home screen's search widget. Exported for the launcher, which sends the widget updates. The system's
+             language change is one of the broadcasts a manifest receiver still gets: the widget's words follow it. -->
+        <receiver
+            android:name=".widget.SearchWidgetProvider"
+            android:exported="true"
+            android:label="@string/shortcut_search_short">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.LOCALE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/search_widget_info" />
+        </receiver>
         <!-- Exported for the downloads provider. Only it holds this signature permission, so only it can send this. -->
         <receiver
             android:name=".model.DownloadDoneReceiver"

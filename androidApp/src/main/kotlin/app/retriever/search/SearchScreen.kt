@@ -110,9 +110,11 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.retriever.R
 import app.retriever.core.Kind
+import app.retriever.core.Person
 import app.retriever.core.Retriever
 import app.retriever.core.SearchEngine
 import app.retriever.core.SearchPhase
+import app.retriever.core.SearchSort
 import app.retriever.core.SearchTiming
 import app.retriever.core.SourceFile
 import app.retriever.core.Words
@@ -156,6 +158,14 @@ data class SearchActions(
     val onStar: (SourceFile, Boolean) -> Unit = { _, _ -> },
     val onWordsAsTyped: () -> Unit = {},
     val onErrorShown: () -> Unit = {},
+    /** The folder chip's X widens the search to every folder again (null). */
+    val onFolder: (String?) -> Unit = {},
+    val onDatePreset: (DatePreset?) -> Unit = {},
+    val onPerson: (Person?) -> Unit = {},
+    val onSort: (SearchSort) -> Unit = {},
+    /** The bookmark: saves the words searched, or removes them when saved. */
+    val onToggleSaveSearch: () -> Unit = {},
+    val onNoticeShown: () -> Unit = {},
     /** Where a tapped photo grows into the viewer from its tile; null when it just opens. */
     val morph: PhotoMorph? = null,
     /** Picks results for Share, Star and Delete; null where the screen has no bar for them (the first run's demo). */
@@ -186,7 +196,8 @@ fun HomeHost(
 
 /**
  * Search on a screen of its own, on the nav host's back stack like any other: a viewer opened from it goes back to it,
- * and it goes back to where it was opened. [SearchRoute.scoped] keeps it to the first run's files.
+ * and it goes back to where it was opened. [SearchRoute.scoped] keeps it to the first run's files; [initialFolder], to
+ * a folder and those under it, until its chip is closed.
  */
 @Composable
 fun SearchScreen(
@@ -195,6 +206,7 @@ fun SearchScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     morph: PhotoMorph? = null,
+    initialFolder: String? = null,
     vm: SearchViewModel = koinViewModel(),
     upgrade: UpgradeFlow = koinInject(),
     retriever: Retriever = koinInject(),
@@ -230,7 +242,7 @@ fun SearchScreen(
             },
         )
     }
-    LaunchedEffect(vm) { vm.start(route) }
+    LaunchedEffect(vm) { vm.start(route, initialFolder) }
     SearchContent(ui, home, actions, onBack, modifier, query = route.query, typing = !route.run && route.photo == null)
 }
 
@@ -259,6 +271,12 @@ fun SearchViewModel.actions(context: Context, onNavigate: (Route) -> Unit) = Sea
     onStar = { file, on -> setStarred(file, on) },
     onWordsAsTyped = this::searchWordsAsTyped,
     onErrorShown = this::errorShown,
+    onFolder = this::setFolder,
+    onDatePreset = this::setDatePreset,
+    onPerson = this::setPerson,
+    onSort = this::setSort,
+    onToggleSaveSearch = this::toggleSavedSearch,
+    onNoticeShown = this::noticeShown,
 )
 
 /**
@@ -382,6 +400,12 @@ fun SearchContent(
             actions.onErrorShown()
         }
     }
+    LaunchedEffect(ui.notice) {
+        ui.notice?.let {
+            snackbar.showSnackbar(it)
+            actions.onNoticeShown()
+        }
+    }
     val pickPhoto = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> if (uri != null) actions.onPhoto(uri) }
     LaunchedEffect(text) { snapshotFlow { text.text.toString() }.collect { actions.onQuery(it) } }
     // A search by photo replaces the words.
@@ -440,6 +464,16 @@ fun SearchContent(
                     trailingIcon = {
                         if (text.text.isNotEmpty() || similar != null) {
                             Row {
+                                val words = ui.query.trim()
+                                if (words.isNotEmpty() && similar == null && ui.scope == null) {
+                                    val saved = words in ui.savedSearches
+                                    IconButton(onClick = actions.onToggleSaveSearch) {
+                                        Icon(
+                                            painterResource(if (saved) R.drawable.ic_bookmark else R.drawable.ic_bookmark_border),
+                                            contentDescription = if (saved) Words.strings.removeSavedSearch else Words.strings.saveSearch,
+                                        )
+                                    }
+                                }
                                 if (selection != null && (ui.phase as? SearchPhase.Results)?.result?.hits.orEmpty().isNotEmpty()) {
                                     IconButton(onClick = {
                                         done()

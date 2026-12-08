@@ -7,14 +7,20 @@ import android.graphics.pdf.PdfRenderer
 import android.media.MediaMetadataRetriever
 import android.provider.MediaStore
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,6 +31,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -35,12 +42,15 @@ import androidx.core.net.toUri
 import app.retriever.R
 import app.retriever.core.Kind
 import app.retriever.core.Locator
+import app.retriever.core.Person
 import app.retriever.core.Retriever
 import app.retriever.core.SourceFile
 import app.retriever.core.Words
 import app.retriever.core.readingLabel
 import app.retriever.ui.Format
+import app.retriever.ui.components.FaceAvatar
 import app.retriever.ui.components.Thumb
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -60,12 +70,21 @@ private class Info(val rows: List<Pair<String, String>>, val path: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FileInfoSheet(retriever: Retriever, file: SourceFile, onDismiss: () -> Unit) {
+internal fun FileInfoSheet(retriever: Retriever, file: SourceFile, onDismiss: () -> Unit, onOpenPerson: ((Person) -> Unit)? = null) {
     val context = LocalContext.current
     val info by produceState<Info?>(null, file.uri) {
         value = withContext(Dispatchers.IO) {
             val reading = readingLabel(file.kind, retriever.storedFile(file.uri), file.kind in retriever.readInside())
             Info(infoRows(file, measure(context, file), reading), fullPath(context, file))
+        }
+    }
+    val people by produceState(emptyList<Person>(), file.uri) {
+        value = try {
+            retriever.filePeople(file.uri)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
         }
     }
     var details by rememberSaveable { mutableStateOf(false) }
@@ -98,6 +117,47 @@ internal fun FileInfoSheet(retriever: Retriever, file: SourceFile, onDismiss: ()
                     )
                 }
                 for ((label, value) in shown.rows) ListItem(headlineContent = { Text(value) }, overlineContent = { Text(label) })
+            }
+            if (people.isNotEmpty()) {
+                FilePeople(
+                    people,
+                    onOpenPerson?.let { open ->
+                        { p: Person ->
+                            onDismiss()
+                            open(p)
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** "People in this photo": each known face with their name; [onOpen] opens their photos, else they are only named. */
+@Composable
+internal fun FilePeople(people: List<Person>, onOpen: ((Person) -> Unit)?, modifier: Modifier = Modifier) {
+    Column(modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(
+            Words.strings.peopleInPhoto,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (p in people) {
+                val name = Words.personTitle(p.name)
+                if (onOpen != null) {
+                    AssistChip(
+                        onClick = { onOpen(p) },
+                        label = { Text(name) },
+                        leadingIcon = { FaceAvatar(p.cover, p.name, AssistChipDefaults.IconSize) },
+                    )
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FaceAvatar(p.cover, p.name, 32.dp)
+                        Text(name, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
         }
     }

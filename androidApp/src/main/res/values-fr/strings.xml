@@ -4,4 +4,6 @@
     <string name="language">fr</string>
     <string name="shortcut_search_short">Rechercher</string>
     <string name="shortcut_search_long">Rechercher dans vos fichiers</string>
+    <string name="widget_search_hint">Rechercher dans vos fichiers…</string>
+    <string name="widget_description">Recherchez vos photos, captures d’écran, documents et vidéos sur l’appareil</string>
 </resources>

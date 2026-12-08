@@ -1,3 +1,4 @@
+import CoreSpotlight
 import RetrieverCore
 import SwiftUI
 
@@ -69,6 +70,12 @@ struct RootView: View {
                     .onChange(of: LaunchQuery.shared.pending, initial: true) { _, pending in
                         if pending?.isEmpty == false { path = [] }
                     }
+                    // So do "Find similar" from a photo and "Search in this folder".
+                    .onChange(of: model.searchHandoff) { _, handoff in
+                        if handoff != nil { path = [] }
+                    }
+                    // A starred file or saved search tapped in the system's Spotlight.
+                    .onContinueUserActivity(CSSearchableItemActionType, perform: openFromSpotlight)
                     .transition(.opacity)
             } else if inHome == false {
                 SetupView(model: model).readableSetup(true).transition(.opacity)
@@ -80,6 +87,20 @@ struct RootView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: inHome)
         .onChange(of: inHome, initial: true) { _, now in
             if now == true { homeShown = true }
+        }
+    }
+
+    private func openFromSpotlight(_ activity: NSUserActivity) {
+        guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String, let target = SpotlightIndex.target(id) else { return }
+        switch target {
+        case .search(let phrase):
+            LaunchQuery.shared.pending = phrase
+        case .file(let uri):
+            guard let retriever = model.services?.retriever else { return }
+            Task {
+                guard let stored = try? await retriever.storedFile(uri: uri) else { return }
+                path = [.view(viewing(stored.file, locator: "", words: []))]
+            }
         }
     }
 
@@ -154,6 +175,7 @@ struct AppStack<Root: View>: View {
                 }
             )
             .environment(\.showFolder, ShowFolder { file in { path.append(.files(.folder(file.folder))) } })
+            .environment(\.searchInFolder, SearchInFolder { folder in model.searchHandoff = .folder(folder) })
     }
 
     @ViewBuilder private func destination(_ route: Route) -> some View {

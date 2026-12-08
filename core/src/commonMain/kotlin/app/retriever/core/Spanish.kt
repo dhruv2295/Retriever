@@ -1543,4 +1543,124 @@ internal object Spanish : Strings {
     override val onlyInICloudNow = "Puede que solo esté en iCloud y ahora no haya conexión."
 
     override val downloadingFromICloud = "Descargando de iCloud"
+
+    // FolderExplorer
+    override val sortRecent = "Recientes"
+
+    override val sortMostFiles = "Más archivos"
+
+    override val sortSmart = "Recomendado"
+
+    override val gridView = "Vista de cuadrícula"
+
+    override val listView = "Vista de lista"
+
+    override val selectAll = "Seleccionar todo"
+
+    override val deselectAll = "Deseleccionar todo"
+
+    override fun selectedCountWithSize(n: Long, size: String) = "${selectedCount(n)} · $size"
+
+    override fun folderSummary(subfolders: Int, files: Long, size: String) = listOfNotNull(
+        plural(subfolders.toLong(), "carpeta", "carpetas").takeIf { subfolders > 0 },
+        files(files).takeIf { files > 0 || subfolders == 0 },
+        size.ifEmpty { null },
+    ).joinToString(" · ")
+
+    override val searchInFolder = "Buscar en esta carpeta"
+
+    override fun inFolderChip(folder: String) = "En: $folder"
+
+    override val processFolderFirst = "Procesar primero esta carpeta"
+
+    override val folderPrioritized = "Esta carpeta se procesará a continuación"
+
+    // Viewer
+    override val textInPhoto = "Texto"
+
+    override val copyAllText = "Copiar todo"
+
+    override val textCopied = "Texto copiado"
+
+    override val noTextInPhoto = "No se encontró texto en esta foto"
+
+    override val searchInPdf = "Buscar en el PDF"
+
+    override val goToPage = "Ir a la página"
+
+    override fun pageRangeHint(count: Int) = "1 – ${formatCount(count.toLong())}"
+
+    override val goAction = "Ir"
+
+    override val momentsInVideo = "Momentos que coinciden"
+
+    override val processNow = "Procesar ahora"
+
+    override val filePrioritized = "Este archivo se procesará a continuación"
+
+    override val peopleInPhoto = "Personas en esta foto"
+
+    // SearchFilters
+    override val sortRelevance = "Más relevantes"
+
+    override val anyTime = "Cualquier fecha"
+
+    override val last7Days = "Últimos 7 días"
+
+    override val last30Days = "Últimos 30 días"
+
+    override val thisYear = "Este año"
+
+    override val filterDate = "Fecha"
+
+    override val clearFilter = "Borrar"
+
+    override val saveSearch = "Guardar búsqueda"
+
+    override val removeSavedSearch = "Quitar búsqueda guardada"
+
+    override val savedSearches = "Búsquedas guardadas"
+
+    override val searchSaved = "Búsqueda guardada en Inicio"
+
+    override val searchRemoved = "Se quitó de las búsquedas guardadas"
+
+    // Duplicates and similar shots
+    override val exactCopies = "Copias exactas"
+
+    override val similarShots = "Fotos similares"
+
+    override val smartSelect = "Selección inteligente"
+
+    override val keepOldest = "Conservar la más antigua"
+
+    override val keepNewest = "Conservar la más reciente"
+
+    override val keepLargest = "Conservar la más grande"
+
+    override val clearSelection = "Borrar selección"
+
+    override val lookingForSimilarShots = "Buscando fotos similares…"
+
+    override val noSimilarShotsFound = "No se encontraron fotos similares"
+
+    override val similarShotsHint = "Procesa las fotos con la búsqueda por descripción para encontrar ráfagas y fotos casi iguales."
+
+    override fun similarShotsCount(n: Long) = plural(n, "foto similar", "fotos similares")
+
+    // Widget
+    override val widgetSearchHint = "Busca en tus archivos…"
+
+    override val widgetDescription = "Busca tus fotos, capturas de pantalla, documentos y videos en el dispositivo"
+
+    // Document viewer
+    override val renderedView = "Vista con formato"
+
+    override val rawView = "Texto fuente"
+
+    override val searchInDoc = "Buscar en el documento"
+
+    override val copyDocument = "Copiar texto"
+
+    override val previewTruncated = "Mostrando el inicio de un archivo grande"
 }

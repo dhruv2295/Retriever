@@ -55,7 +55,10 @@ struct TextReader: View {
     @Environment(\.services) private var services
     @Environment(\.dismiss) private var dismiss
     @Environment(FileActions.self) private var actions: FileActions?
+    @Environment(AppModel.self) private var model: AppModel?
     @State private var state = Phase.loading
+    /// "Process now" was tapped: the file is first in the reading queue.
+    @State private var prioritized = false
 
     private enum Phase {
         case loading, waiting, empty, failed
@@ -78,6 +81,7 @@ struct TextReader: View {
                     StateView(
                         mood: .noMatch, title: Words.shared.strings.notProcessedYet, message: Words.shared.strings.notProcessedOpenOriginal
                     ) {
+                        processNow
                         openElsewhere
                     }
                 case .empty:
@@ -114,6 +118,27 @@ struct TextReader: View {
                     chunks.isEmpty
                     ? .empty : .text(await Self.load(chunks.map(\.text), locators: chunks.map(\.locator), hit: locator, words: words, partial: stored.partial))
             } catch { state = .failed }
+        }
+    }
+
+    /// The file goes to the front of the reading queue, and reading wakes for it.
+    @ViewBuilder private var processNow: some View {
+        if prioritized {
+            Label(Words.shared.strings.filePrioritized, systemImage: "checkmark.circle").font(.subheadline).foregroundStyle(.secondary)
+        } else if let retriever = services?.retriever {
+            Button(Words.shared.strings.processNow) {
+                prioritized = true
+                AccessibilityNotification.Announcement(Words.shared.strings.filePrioritized).post()
+                Task {
+                    do {
+                        try await retriever.prioritizeFile(uri: file.uri)
+                        model?.wake()
+                    } catch {
+                        prioritized = false
+                    }
+                }
+            }
+            .buttonStyle(.primaryAction)
         }
     }
 

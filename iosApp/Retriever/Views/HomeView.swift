@@ -1,4 +1,4 @@
-// Home, under the search field: one status line, then Starred, Recently added, People, On This Day and
+// Home, under the search field: one status line, then Saved searches, Starred, Recently added, People, On This Day and
 // Browse, the optional search-by-meaning offer, and Free up space last. One inset-grouped List; a section with nothing in
 // it is hidden.
 
@@ -107,6 +107,7 @@ struct HomeList: View {
     }
 
     @ViewBuilder private func sections(_ snap: AppModel.Snap) -> some View {
+        savedSearches
         starred
         recentlyAdded
         people
@@ -143,6 +144,17 @@ struct HomeList: View {
     }
 
     private var photosOff: Bool { photos == .denied || photos == .restricted }
+
+    /// The searches the person saved from the results, a tap away; a long press removes one.
+    @ViewBuilder private var savedSearches: some View {
+        if !model.savedSearches.isEmpty {
+            Section {
+                SavedSearchStrip(phrases: model.savedSearches, run: { LaunchQuery.shared.pending = $0 }, remove: { model.setSaved($0, false) })
+            } header: {
+                SectionHeader(Words.shared.strings.savedSearches)
+            }
+        }
+    }
 
     @ViewBuilder private var starred: some View {
         if let home = model.home, home.starredCount > 0, !home.starred.isEmpty {

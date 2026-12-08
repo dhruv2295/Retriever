@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widget's pill. colorBackground is the host theme's surface: on Android 12+ the launcher themes widgets with the
+     wallpaper's dynamic colors (light or dark), and on Android 11 it is the device default's. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="?android:attr/colorBackground" />
+    <corners android:radius="100dp" />
+</shape>

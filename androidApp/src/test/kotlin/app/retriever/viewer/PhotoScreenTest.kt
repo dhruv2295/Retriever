@@ -6,8 +6,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.core.graphics.createBitmap
 import androidx.core.net.toUri
@@ -37,13 +40,13 @@ class PhotoScreenTest {
     private val files = (1..5).map { SourceFile("file:///missing/$it.jpg", "p$it.jpg", "DCIM", "image/jpeg", Kind.PHOTO, 1, 1) }
     private val trouble = rule.onAllNodesWithText("Couldn't show this photo")
 
-    private fun show(start: Int, onTap: () -> Unit = {}): PagerState {
+    private fun show(start: Int, onDismiss: (() -> Unit)? = null, onTap: () -> Unit = {}): PagerState {
         lateinit var pager: PagerState
         rule.setContent {
             ShotTheme(false) {
                 val items = files.map { PhotoItem(it.uri, it.name, it.mime) }
                 pager = rememberPagerState(start) { items.size }
-                PhotoPager(items, pager, onTap = onTap) {}
+                PhotoPager(items, pager, onTap = onTap, onDismiss = onDismiss) {}
             }
         }
         return pager
@@ -86,6 +89,38 @@ class PhotoScreenTest {
         val queued = ViewerQueue().apply { set(listOf(photo)) }.itemsFor(PhotoRoute(photo.uri, photo.name, photo.mime)).single()
         assertEquals(384, photoSource(app, queued)?.preview?.width)
         assertNull(photoSource(app, PhotoItem(photo.uri, photo.name, photo.mime))?.preview)
+    }
+
+    @Test fun aLongPullDownClosesThePhotoAndAShortOneDoesNot() {
+        var dismissed = 0
+        show(0, onDismiss = { dismissed++ })
+        rule.onRoot().performTouchInput { swipeDown(startY = centerY, endY = centerY + 30f) }
+        rule.waitForIdle()
+        assertEquals(0, dismissed)
+        rule.onRoot().performTouchInput { swipeDown() }
+        rule.waitForIdle()
+        assertEquals(1, dismissed)
+    }
+
+    @Test fun aSidewaysSwipeTurnsThePageWithoutClosing() {
+        var dismissed = 0
+        val pager = show(0, onDismiss = { dismissed++ })
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        assertEquals(1, pager.currentPage)
+        assertEquals(0, dismissed)
+    }
+
+    @Test fun thePhotosTextShowsWithCopyAll() {
+        var copied = 0
+        rule.setContent { ShotTheme(true) { PhotoTextContent("Total 12.50\nThank you", onCopy = { copied++ }) } }
+        rule.onNodeWithText("Thank you", substring = true).assertExists()
+        rule.onNodeWithText("Copy all").performClick()
+        assertEquals(1, copied)
+    }
+
+    @Test fun noIndexMeansNoTextButton() = runBlocking {
+        assertNull(photoText(null, files[0].uri))
     }
 
     @Test fun aRestoredScreenWithoutTheListShowsTheOpenedPhotoAlone() {

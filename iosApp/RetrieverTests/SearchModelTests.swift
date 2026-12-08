@@ -67,6 +67,47 @@ final class SearchModelTests: XCTestCase {
         XCTAssertEqual(model.scope, .photos)
     }
 
+    /// Core's reducer has no field for the chips, so each filter must still make another question: an answer to the
+    /// words alone is never shown as the answer to the words in a folder.
+    func testFiltersMakeAnotherQuestionButNotForAPhoto() {
+        let model = SearchModel(services: nil)
+        model.setText("invoice")
+        let plain = model.question
+        XCTAssertNil(plain.similarTo, "no filter set: the question is the words' own")
+        model.filters.folder = "/Docs"
+        let inFolder = model.question
+        XCTAssertNotEqual(inFolder, plain)
+        model.filters.sort = .newest
+        XCTAssertNotEqual(model.question, inFolder)
+        model.filters.date = .last7Days
+        model.filters.person = 4
+        XCTAssertEqual(model.key.filters, SearchModel.Filters(folder: "/Docs", date: .last7Days, person: 4, sort: .newest))
+        model.setText("")
+        XCTAssertEqual(model.filters.folder, "/Docs", "clearing the words keeps the folder the person chose")
+        XCTAssertEqual(
+            SearchModel.fixture(photo: Self.pixel, filters: model.filters).key.filters, SearchModel.Filters(), "a photo is matched against everything")
+    }
+
+    func testSearchInFolderEndsASearchByPhoto() {
+        let model = SearchModel.fixture(photo: Self.pixel)
+        model.search(inFolder: "/Docs/Tax")
+        XCTAssertNil(model.photo)
+        XCTAssertEqual(model.filters.folder, "/Docs/Tax")
+    }
+
+    func testDatePresetsStartAtTheStartOfALocalDay() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Kolkata"))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 10, hour: 15)))
+        func day(_ month: Int, _ d: Int) throws -> Int64 {
+            let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: d)))
+            return Int64(date.timeIntervalSince1970 * 1000)
+        }
+        XCTAssertEqual(SearchModel.DatePreset.last7Days.from(now: now, calendar: calendar), try day(3, 4), "today is one of the seven days")
+        XCTAssertEqual(SearchModel.DatePreset.last30Days.from(now: now, calendar: calendar), try day(2, 9))
+        XCTAssertEqual(SearchModel.DatePreset.thisYear.from(now: now, calendar: calendar), try day(1, 1))
+    }
+
     func testActiveNeedsWordsOrAPhoto() {
         let model = SearchModel(services: nil)
         XCTAssertFalse(model.active)

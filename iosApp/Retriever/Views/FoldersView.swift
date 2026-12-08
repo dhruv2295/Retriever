@@ -15,6 +15,7 @@ struct FoldersView: View {
     @State private var removing: FolderSource.Folder?
     @State private var adding = false
     @State private var note: String?
+    @State private var sort = FolderSort.smart
 
     private var services: AppServices? { model.services }
     private var excluded: Set<String> { model.snap?.excludedFolders ?? [] }
@@ -25,7 +26,7 @@ struct FoldersView: View {
             if !shown.isEmpty {
                 Section {
                     ForEach(shown, id: \.path) { f in
-                        FolderRow(node: f) { model.setExcluded(f.path, true) }
+                        FolderRow(node: f, exclude: { model.setExcluded(f.path, true) }, prioritize: { prioritize(f.path) })
                     }
                 } header: {
                     Text(Words.shared.strings.foldersWithFiles).foregroundStyle(Color.primary)
@@ -101,8 +102,17 @@ struct FoldersView: View {
                 Button(Words.shared.ADD_FOLDER, systemImage: "folder.badge.plus") { adding = true }
                     .labelStyle(.iconOnly)
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker(Words.shared.strings.sortBy, selection: $sort) {
+                        ForEach(Self.sorts, id: \.self) { Text(Self.label($0)).tag($0) }
+                    }
+                } label: {
+                    Label(Words.shared.strings.sortMenu, systemImage: "arrow.up.arrow.down")
+                }
+            }
         }
-        .task(id: excluded) { await load() }
+        .task(id: Reload(excluded: excluded, sort: sort, revision: model.fileRevision)) { await load() }
         .fileImporter(isPresented: $adding, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             note = model.addFolders(urls).map(Copy.addFolderResult).joined(separator: "\n")
@@ -130,12 +140,40 @@ struct FoldersView: View {
         picked = services.folders.folders.filter { $0.id != FolderSource.documentsId }
         unreachable = services.folders.unreachable
         do {
-            folders = try await services.retriever.subfolders(parent: nil)
+            folders = try await services.retriever.folderTree(parent: nil, sort: sort)
             failed = false
         } catch {
             failed = true
         }
         loading = false
+    }
+
+    /// What the folder list reloads for: a folder skipped or brought back, another order, or files changing.
+    private struct Reload: Hashable {
+        let excluded: Set<String>
+        let sort: FolderSort
+        let revision: Int
+    }
+
+    /// The orders the menu offers, the recommended one first.
+    static let sorts: [FolderSort] = [.smart, .recent, .largest, .mostFiles, .name]
+
+    static func label(_ sort: FolderSort) -> String {
+        switch sort {
+        case .recent: Words.shared.strings.sortRecent
+        case .largest: Words.shared.strings.sortLargest
+        case .mostFiles: Words.shared.strings.sortMostFiles
+        case .name: Words.shared.strings.sortName
+        default: Words.shared.strings.sortSmart
+        }
+    }
+
+    private func prioritize(_ path: String) {
+        guard let services else { return }
+        Task {
+            _ = try? await services.retriever.prioritizeFolder(folder: path)
+            model.wake()
+        }
     }
 
     private func remove(_ folder: FolderSource.Folder) {
@@ -147,35 +185,64 @@ struct FoldersView: View {
     }
 }
 
-/// A folder that opens its files and folders, with how many files are in it and below. With `exclude`, a swipe or its
-/// menu stops searching it, after asking.
+/// A folder that opens its files and folders, with how many folders, files and bytes are in it and below. With
+/// `exclude`, a swipe or its menu stops searching it, after asking; with `prioritize`, its files are read next.
 struct FolderRow: View {
     let node: FolderNode
     var exclude: (() -> Void)?
+    var prioritize: (() -> Void)?
+    /// Outside a List (above a grid of photos) the row draws its own chevron.
+    var inList = true
     @State private var asking = false
+    @State private var prioritized = false
 
-    /// Several joined parts ("media/com.whatsapp") read as one name; "" is files with no folder.
-    static func name(_ node: FolderNode) -> String { node.name.isEmpty ? Words.shared.strings.topLevel : node.name }
+    /// Several joined parts ("media/com.whatsapp") read as one name; an app's media, the name core gave it; "" is files
+    /// with no folder.
+    static func name(_ node: FolderNode) -> String {
+        node.name.isEmpty ? Words.shared.strings.topLevel : node.name
+    }
+
+    /// "3 folders · 120 files · 2.1 GB"; the size only when it is known.
+    static func summary(_ node: FolderNode) -> String {
+        Words.shared.strings.folderSummary(subfolders: node.subfolderCount, files: node.files, size: node.bytes > 0 ? Copy.bytes(node.bytes) : "")
+    }
 
     var body: some View {
         NavigationLink(value: Route.files(.folder(node.path))) {
-            VStack(alignment: .leading, spacing: 2) {
-                Label {
-                    Text(Self.name(node)).fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "folder")
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label {
+                        Text(Self.name(node)).fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: node.isMediaHeavy ? "photo.on.rectangle" : "folder")
+                    }
+                    Text(Self.summary(node))
+                        .font(.footnote)
+                        .foregroundStyle(Color.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let path = node.subtitlePath, !path.isEmpty {
+                        Text(path)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
-                Text(Words.shared.strings.files(n: node.files))
-                    .font(.footnote)
-                    .foregroundStyle(Color.primary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !inList {
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
             }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
         }
         .swipeActions {
             if exclude != nil { Button(Words.shared.strings.stopSearching, systemImage: "eye.slash") { asking = true }.tint(.orange) }
+            if prioritize != nil { Button(Words.shared.strings.processFolderFirst, systemImage: "bolt") { prioritizeNow() }.tint(.blue) }
         }
         .contextMenu {
+            if prioritize != nil { Button(Words.shared.strings.processFolderFirst, systemImage: "bolt") { prioritizeNow() } }
             if exclude != nil { Button(Words.shared.strings.stopSearchingThisFolder, systemImage: "eye.slash") { asking = true } }
         }
         .alert(Words.shared.strings.stopSearchingAsk(name: Self.name(node)), isPresented: $asking) {
@@ -184,5 +251,11 @@ struct FolderRow: View {
         } message: {
             Text(Words.shared.strings.stopSearchingForget(n: node.files, name: Self.name(node)))
         }
+        .alert(Words.shared.strings.folderPrioritized, isPresented: $prioritized) { Button(Words.shared.strings.ok) {} }
+    }
+
+    private func prioritizeNow() {
+        prioritize?()
+        prioritized = true
     }
 }

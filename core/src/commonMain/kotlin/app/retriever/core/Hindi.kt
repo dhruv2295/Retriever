@@ -1530,4 +1530,124 @@ internal object Hindi : Strings {
     override val onlyInICloudNow = "हो सकता है यह सिर्फ़ iCloud में हो, और अभी कनेक्शन न हो."
 
     override val downloadingFromICloud = "iCloud से डाउनलोड हो रहा है"
+
+    // FolderExplorer
+    override val sortRecent = "हाल के"
+
+    override val sortMostFiles = "सबसे ज़्यादा फ़ाइलें"
+
+    override val sortSmart = "सुझाया गया"
+
+    override val gridView = "ग्रिड व्यू"
+
+    override val listView = "सूची व्यू"
+
+    override val selectAll = "सभी चुनें"
+
+    override val deselectAll = "सभी का चुनाव हटाएं"
+
+    override fun selectedCountWithSize(n: Long, size: String) = "${selectedCount(n)} · $size"
+
+    override fun folderSummary(subfolders: Int, files: Long, size: String) = listOfNotNull(
+        plural(subfolders.toLong(), "फ़ोल्डर").takeIf { subfolders > 0 },
+        files(files).takeIf { files > 0 || subfolders == 0 },
+        size.ifEmpty { null },
+    ).joinToString(" · ")
+
+    override val searchInFolder = "इस फ़ोल्डर में खोजें"
+
+    override fun inFolderChip(folder: String) = "फ़ोल्डर: $folder"
+
+    override val processFolderFirst = "यह फ़ोल्डर पहले प्रोसेस करें"
+
+    override val folderPrioritized = "यह फ़ोल्डर अगला प्रोसेस होगा"
+
+    // Viewer
+    override val textInPhoto = "टेक्स्ट"
+
+    override val copyAllText = "सब कॉपी करें"
+
+    override val textCopied = "टेक्स्ट कॉपी किया गया"
+
+    override val noTextInPhoto = "इस फ़ोटो में कोई टेक्स्ट नहीं मिला"
+
+    override val searchInPdf = "PDF में खोजें"
+
+    override val goToPage = "पेज पर जाएं"
+
+    override fun pageRangeHint(count: Int) = "1 – ${formatCount(count.toLong())}"
+
+    override val goAction = "जाएं"
+
+    override val momentsInVideo = "मिलान वाले पल"
+
+    override val processNow = "अभी प्रोसेस करें"
+
+    override val filePrioritized = "यह फ़ाइल अगली प्रोसेस होगी"
+
+    override val peopleInPhoto = "इस फ़ोटो में लोग"
+
+    // SearchFilters
+    override val sortRelevance = "सबसे अच्छा मिलान"
+
+    override val anyTime = "कोई भी समय"
+
+    override val last7Days = "पिछले 7 दिन"
+
+    override val last30Days = "पिछले 30 दिन"
+
+    override val thisYear = "इस साल"
+
+    override val filterDate = "तारीख"
+
+    override val clearFilter = "हटाएं"
+
+    override val saveSearch = "खोज सेव करें"
+
+    override val removeSavedSearch = "सेव की गई खोज हटाएं"
+
+    override val savedSearches = "सेव की गई खोजें"
+
+    override val searchSaved = "खोज होम पर सेव की गई"
+
+    override val searchRemoved = "सेव की गई खोजों से हटाई गई"
+
+    // Duplicates and similar shots
+    override val exactCopies = "हूबहू कॉपियाँ"
+
+    override val similarShots = "मिलती-जुलती फ़ोटो"
+
+    override val smartSelect = "स्मार्ट चुनाव"
+
+    override val keepOldest = "सबसे पुरानी रखें"
+
+    override val keepNewest = "सबसे नई रखें"
+
+    override val keepLargest = "सबसे बड़ी रखें"
+
+    override val clearSelection = "चुनाव हटाएं"
+
+    override val lookingForSimilarShots = "मिलती-जुलती फ़ोटो ढूंढी जा रही हैं…"
+
+    override val noSimilarShotsFound = "कोई मिलती-जुलती फ़ोटो नहीं मिली"
+
+    override val similarShotsHint = "बर्स्ट और लगभग एक जैसी फ़ोटो ढूंढने के लिए फ़ोटो को विवरण से खोज के लिए प्रोसेस करें."
+
+    override fun similarShotsCount(n: Long) = plural(n, "मिलती-जुलती फ़ोटो")
+
+    // Widget
+    override val widgetSearchHint = "अपनी फ़ाइलें खोजें…"
+
+    override val widgetDescription = "डिवाइस पर अपनी फ़ोटो, स्क्रीनशॉट, दस्तावेज़ और वीडियो खोजें"
+
+    // Document viewer
+    override val renderedView = "फ़ॉर्मैट किया गया व्यू"
+
+    override val rawView = "मूल सोर्स"
+
+    override val searchInDoc = "दस्तावेज़ में खोजें"
+
+    override val copyDocument = "टेक्स्ट कॉपी करें"
+
+    override val previewTruncated = "बड़ी फ़ाइल का शुरुआती हिस्सा दिखाया जा रहा है"
 }

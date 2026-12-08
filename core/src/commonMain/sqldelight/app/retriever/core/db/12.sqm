@@ -1,0 +1,8 @@
+-- "Read this next": a file or folder the person asked for jumps the reading queue (pendingFiles sorts by priority first).
+ALTER TABLE files ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;
+
+-- Searches the person kept, newest first; unlike recent_queries never trimmed and kept while remembering searches is off.
+CREATE TABLE saved_searches (
+  phrase TEXT NOT NULL PRIMARY KEY,
+  at INTEGER NOT NULL
+);

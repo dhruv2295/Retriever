@@ -6,12 +6,14 @@ import app.retriever.BuildConfig
 import app.retriever.access.AccessService
 import app.retriever.core.DuplicateGroup
 import app.retriever.core.Retriever
+import app.retriever.core.SimilarGroup
 import app.retriever.core.SourceFile
 import app.retriever.core.Words
 import app.retriever.core.android.SafSource
 import app.retriever.diagnostics.LogSink
 import app.retriever.indexing.IndexService
 import app.retriever.ui.launchCatching
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,16 +37,46 @@ internal fun oneEntryPerFile(files: List<SourceFile>): List<SourceFile> {
         .distinctBy { it.folder to it.name }
 }
 
+/** Which kind of leftovers the screen shows: files with the same bytes, or photos that only look alike. */
+enum class CleanupMode { EXACT, SIMILAR }
+
+/** Which file of each group [DuplicatesViewModel.smartSelect] keeps; every other one is selected. */
+enum class KeepStrategy { OLDEST, NEWEST, LARGEST }
+
+private fun SourceFile.capturedAt() = takenAt ?: modifiedAt
+
+/** The file of [files] that [strategy] keeps. */
+internal fun keeper(files: List<SourceFile>, strategy: KeepStrategy): SourceFile = when (strategy) {
+    KeepStrategy.OLDEST -> files.minBy { it.capturedAt() }
+    KeepStrategy.NEWEST -> files.maxBy { it.capturedAt() }
+    KeepStrategy.LARGEST -> files.maxWith(compareBy<SourceFile> { it.size }.thenBy { it.capturedAt() })
+}
+
 data class DuplicatesState(
     val scanning: Boolean = true,
     val scannedFiles: Long = 0,
     val groups: List<DuplicateGroup> = emptyList(),
+    /** The shown mode's selection. */
     val selected: Set<String> = emptySet(),
     val deleting: Boolean = false,
     val failed: Int = 0,
     val error: String? = null,
     val keepOne: Boolean = false,
-)
+    val mode: CleanupMode = CleanupMode.EXACT,
+    val similarGroups: List<SimilarGroup> = emptyList(),
+    val scanningSimilar: Boolean = false,
+    val similarScanned: Boolean = false,
+    val similarError: String? = null,
+    /** The other mode's selection, kept while this one shows, so neither deletes what the screen doesn't show. */
+    val parkedSelected: Set<String> = emptySet(),
+) {
+    /** The shown mode's groups, each a list of files. */
+    val activeGroups: List<List<SourceFile>>
+        get() = when (mode) {
+            CleanupMode.EXACT -> groups.map { it.files }
+            CleanupMode.SIMILAR -> similarGroups.map { it.files }
+        }
+}
 
 class DuplicatesViewModel(
     private val retriever: Retriever,
@@ -56,14 +88,20 @@ class DuplicatesViewModel(
     val state: StateFlow<DuplicatesState> = _state.asStateFlow()
     private val confirmations = Channel<IntentSender>(Channel.BUFFERED)
     val confirm = confirmations.receiveAsFlow()
+    private var scanJob: Job? = null
+    private var similarJob: Job? = null
 
     init {
         scan()
     }
 
+    /** Looks again from the index; the shown mode stays, and similar shots are found again only when they show. */
     fun scan() {
-        _state.value = DuplicatesState()
-        launchCatching(onError = {
+        scanJob?.cancel()
+        similarJob?.cancel()
+        val mode = _state.value.mode
+        _state.value = DuplicatesState(mode = mode)
+        scanJob = launchCatching(onError = {
             LogSink.write(BuildConfig.DEBUG, "duplicate scan failed", it)
             _state.update { s -> s.copy(scanning = false, error = Words.strings.somethingWentWrongTryAgain) }
         }) {
@@ -74,20 +112,61 @@ class DuplicatesViewModel(
             val selected = groups.flatMap { g -> g.files.drop(1).map { it.uri } }.toSet()
             val scanned = retriever.fileCount()
             _state.update {
-                it.copy(scanning = false, groups = groups, selected = selected, scannedFiles = scanned)
+                val base = it.copy(scanning = false, groups = groups, scannedFiles = scanned)
+                if (it.mode == CleanupMode.EXACT) base.copy(selected = selected) else base.copy(parkedSelected = selected)
             }
         }
+        if (mode == CleanupMode.SIMILAR) scanSimilar()
+    }
+
+    /** Finds similar shots again; nothing in them is selected until the person picks. */
+    fun scanSimilar() {
+        similarJob?.cancel()
+        _state.update { it.copy(scanningSimilar = true, similarError = null) }
+        similarJob = launchCatching(onError = {
+            LogSink.write(BuildConfig.DEBUG, "duplicate scan failed", it)
+            _state.update { s -> s.copy(scanningSimilar = false, similarError = Words.strings.somethingWentWrongTryAgain) }
+        }) {
+            val groups = retriever.findSimilarPhotos()
+                .map { g -> g.copy(files = oneEntryPerFile(g.files)) }
+                .filter { it.files.size >= 2 }
+            _state.update { it.copy(scanningSimilar = false, similarScanned = true, similarGroups = groups) }
+        }
+    }
+
+    /** Shows [mode] with its own selection; similar shots are looked for the first time they show, then kept. */
+    fun setMode(mode: CleanupMode) {
+        val before = _state.value
+        if (before.mode == mode || before.deleting) return
+        _state.update {
+            it.copy(mode = mode, selected = it.parkedSelected, parkedSelected = it.selected, keepOne = false, failed = 0)
+        }
+        if (mode == CleanupMode.SIMILAR && !before.similarScanned && !before.scanningSimilar) scanSimilar()
     }
 
     /** Never selects the last unselected copy in a group: deleting every copy would lose the file. */
     fun toggle(uri: String) = _state.update { s ->
         if (uri in s.selected) return@update s.copy(selected = s.selected - uri, keepOne = false)
-        val group = s.groups.firstOrNull { g -> g.files.any { it.uri == uri } }
-        val lastCopy = group != null && group.files.all { it.uri == uri || it.uri in s.selected }
+        val group = s.activeGroups.firstOrNull { files -> files.any { it.uri == uri } }
+        val lastCopy = group != null && group.all { it.uri == uri || it.uri in s.selected }
         if (lastCopy) s.copy(keepOne = true) else s.copy(selected = s.selected + uri, keepOne = false)
     }
 
-    fun selectedBytes(s: DuplicatesState): Long = s.groups.sumOf { g -> g.size * g.files.count { it.uri in s.selected } }
+    /** In each of the shown mode's groups, keeps the one file [strategy] picks and selects every other. */
+    fun smartSelect(strategy: KeepStrategy) = _state.update { s ->
+        val selected = s.activeGroups.flatMap { files ->
+            val keep = keeper(files, strategy)
+            files.filter { it.uri != keep.uri }.map { it.uri }
+        }.toSet()
+        s.copy(selected = selected, keepOne = false)
+    }
+
+    fun clearSelection() = _state.update { it.copy(selected = emptySet(), keepOne = false) }
+
+    fun selectedBytes(s: DuplicatesState): Long = when (s.mode) {
+        CleanupMode.EXACT -> s.groups.sumOf { g -> g.size * g.files.count { it.uri in s.selected } }
+        CleanupMode.SIMILAR -> s.similarGroups.sumOf { g -> g.files.filter { it.uri in s.selected }.sumOf { it.size.coerceAtLeast(0L) } }
+    }
 
     fun deleteSelected() {
         val now = _state.value
@@ -98,8 +177,15 @@ class DuplicatesViewModel(
             LogSink.write(BuildConfig.DEBUG, "delete failed", it)
             _state.update { s -> s.copy(deleting = false, error = null, failed = uris.size) }
         }) {
-            // Only copies that still match the kept file go; the rest count as not deleted.
-            val copies = retriever.verifiedCopies(now.groups, now.selected)
+            val copies = when (now.mode) {
+                // Only copies that still match the kept file go; the rest count as not deleted.
+                CleanupMode.EXACT -> retriever.verifiedCopies(now.groups, now.selected)
+
+                // Alike, not the same: each group keeps at least one shot, whatever was selected.
+                CleanupMode.SIMILAR -> now.similarGroups.flatMap { g ->
+                    if (g.files.all { it.uri in now.selected }) emptyList() else g.files.map { it.uri }.filter { it in now.selected }
+                }
+            }
             accessService.refresh()
             val result = deleter.deleteOrAsk(copies, accessService.state.value.allFiles)
             val consent = result.consent
@@ -124,9 +210,18 @@ class DuplicatesViewModel(
             val groups = s.groups
                 .map { g -> g.copy(files = g.files.filter { it.uri !in gone }) }
                 .filter { it.files.size >= 2 }
+            val similar = s.similarGroups
+                .map { g -> g.copy(files = g.files.filter { it.uri !in gone }) }
+                .filter { it.files.size >= 2 }
+            val exactUris = groups.flatMapTo(HashSet()) { g -> g.files.map { it.uri } }
+            val similarUris = similar.flatMapTo(HashSet()) { g -> g.files.map { it.uri } }
+            // A selection keeps only files still shown in its mode: one that left the other mode's groups can't go unseen.
+            val (shown, parked) = if (s.mode == CleanupMode.EXACT) exactUris to similarUris else similarUris to exactUris
             s.copy(
                 groups = groups,
-                selected = s.selected - gone,
+                similarGroups = similar,
+                selected = s.selected.filterTo(HashSet()) { it in shown },
+                parkedSelected = s.parkedSelected.filterTo(HashSet()) { it in parked },
                 deleting = false,
                 failed = uris.size - deleted.size,
             )

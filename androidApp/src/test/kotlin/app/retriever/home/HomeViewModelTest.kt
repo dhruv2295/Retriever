@@ -354,4 +354,17 @@ class HomeViewModelTest {
         assertTrue(r.prefs.value.showOnThisDay)
         assertEquals(listOf(2024), vm.ui.first { it.showOnThisDay }.memories.map { it.year })
     }
+
+    @Test fun savedSearchesShowOnHomeAndUndoBringsOneBack() = runTest {
+        retriever.saveSearch("bill")
+        retriever.saveSearch("photo")
+        val vm = vm()
+        assertEquals(setOf("bill", "photo"), vm.ui.first { it.savedSearches.size == 2 }.savedSearches.toSet())
+        vm.removeSavedSearch("photo")
+        vm.ui.first { it.savedSearches == listOf("bill") }
+        advanceUntilIdle()
+        assertEquals(listOf("bill"), retriever.savedSearchesNow())
+        vm.restoreSavedSearch("photo")
+        assertEquals(setOf("bill", "photo"), vm.ui.first { it.savedSearches.size == 2 }.savedSearches.toSet())
+    }
 }

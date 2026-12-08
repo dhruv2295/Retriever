@@ -88,6 +88,14 @@ SELECT p.id, p.name, COUNT(DISTINCT f.file_id) AS photos FROM persons p JOIN fac
 GROUP BY p.id HAVING p.name IS NOT NULL OR photos >= :minPhotos
 ORDER BY photos DESC, p.id;
 
+-- The people in one photo, most photos first, each with how many photos they are in.
+peopleInFile:
+SELECT p.id, p.name, COUNT(DISTINCT f2.file_id) AS photos FROM faces fa
+JOIN persons p ON p.id = fa.person_id
+JOIN faces f2 ON f2.person_id = p.id
+WHERE fa.file_id = :fileId
+GROUP BY p.id ORDER BY photos DESC, p.id;
+
 -- Every face in a person, with its photo: for their pictures and the same-person question.
 groupedFaces:
 SELECT fa.person_id, fa.file_id, fi.uri, fa.box_left, fa.box_top, fa.box_right, fa.box_bottom, fa.vector, fa.scale

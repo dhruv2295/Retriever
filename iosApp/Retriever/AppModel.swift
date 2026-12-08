@@ -163,7 +163,15 @@ final class AppModel {
     /// Prefs.allowMobileData, kept here so the toggle answers at once.
     var useMobileData: Bool
     /// Starred files by uri; Retriever.setStarred changes it.
-    var starred: Set<String> = []
+    var starred: Set<String> = [] {
+        didSet { if starred != oldValue { indexStarred() } }
+    }
+    /// The searches the person saved, latest first, from core (`observeSavedSearches`); Home lists them.
+    var savedSearches: [String] = [] {
+        didSet { if savedSearches != oldValue, services != nil { SpotlightIndex.indexSaved(savedSearches) } }
+    }
+    /// A search another screen hands to Home's search: Search takes it and clears it.
+    var searchHandoff: SearchHandoff?
     /// The model file is gone: files are found by name until it downloads again.
     var modelMissing = false
     /// Nil until Settings has measured it.
@@ -234,6 +242,9 @@ final class AppModel {
     @ObservationIgnored var startDownload: (() -> Void)?
 
     @ObservationIgnored var observation: KotlinAutoCloseable?
+    @ObservationIgnored var savedObservation: KotlinAutoCloseable?
+    /// The starred files' next Spotlight update, replaced by each change so a burst of stars indexes once.
+    @ObservationIgnored private var spotlightStarred: Task<Void, Never>?
     /// Open only while the demo shows (`watchSetup`).
     @ObservationIgnored var sampleObservations: [KotlinAutoCloseable] = []
     @ObservationIgnored var trySuggestionsObservation: (ids: [Int64], handle: KotlinAutoCloseable)?
@@ -272,6 +283,9 @@ final class AppModel {
                 self?.apply(snap, starred: snapshot.starred, modelMissing: snapshot.modelMissing, suggestions: self?.suggestions ?? [])
                 self?.applySetup(snapshot.setup)
             }
+        }
+        savedObservation = services.retriever.observeSavedSearches { @Sendable [weak self] phrases in
+            Task { @MainActor in if let self, self.savedSearches != phrases { self.savedSearches = phrases } }
         }
         watchSetup(stage: setup?.stage)
         // Setup's inputs load with it; a first launch has nothing else that would.
@@ -380,6 +394,35 @@ final class AppModel {
         Task { try? await services?.retriever.dismissCaughtUp() }
     }
 
+    /// Saves the search, or removes it; the list answers at once and core's next delivery settles it.
+    func setSaved(_ phrase: String, _ on: Bool) {
+        let trimmed = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let services, !trimmed.isEmpty else { return }
+        savedSearches.removeAll { $0 == trimmed }
+        if on { savedSearches.insert(trimmed, at: 0) }
+        Task {
+            if on {
+                try? await services.retriever.saveSearch(phrase: trimmed)
+            } else {
+                try? await services.retriever.removeSavedSearch(phrase: trimmed)
+            }
+        }
+    }
+
+    /// The starred files in Spotlight, so a search on the device finds them; none once nothing is starred.
+    private func indexStarred() {
+        guard let retriever = services?.retriever else { return }
+        spotlightStarred?.cancel()
+        let none = starred.isEmpty
+        spotlightStarred = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            let files = none ? [] : ((try? await retriever.starredFiles(limit: SpotlightIndex.maxItems, offset: 0)) ?? []).map(\.file)
+            guard !Task.isCancelled else { return }
+            SpotlightIndex.indexStarred(files)
+        }
+    }
+
     /// Asks core once per catch-up whether the first full read was celebrated; once it was (or is known to be), never again.
     private func considerCelebration(_ s: Snap) {
         guard s.isCaughtUp else {
@@ -403,6 +446,14 @@ final class AppModel {
         Task { await markCelebrated() }
     }
 
+}
+
+/// What another screen asks Home's search to do.
+enum SearchHandoff: Equatable {
+    /// "Find similar" from the photo viewer.
+    case similar(SourceFile)
+    /// Browse's "Search in this folder".
+    case folder(String)
 }
 
 extension AppModel.Snap {

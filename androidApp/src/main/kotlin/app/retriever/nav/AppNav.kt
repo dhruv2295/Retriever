@@ -70,6 +70,7 @@ import app.retriever.browse.BrowseScreen
 import app.retriever.core.BrowseKind
 import app.retriever.core.HomeFacts
 import app.retriever.core.Kind
+import app.retriever.core.Person
 import app.retriever.core.Retriever
 import app.retriever.core.Words
 import app.retriever.duplicates.DuplicatesScreen
@@ -113,10 +114,12 @@ import org.koin.compose.koinInject
 
 /**
  * Search, opened from Home's pill or the demo's: [query] in the field, and [run] it at once (a chip, a shortcut); or
- * [photo]'s matches (the picker's address). [scoped] keeps it to the first run's files.
+ * [photo]'s matches (the picker's address, a shared image). [scoped] keeps it to the first run's files; [folder], to one
+ * folder's (Browse's Search this folder).
  */
 @Serializable
-data class SearchRoute(val query: String = "", val run: Boolean = false, val photo: String? = null, val scoped: Boolean = false) : Route
+data class SearchRoute(val query: String = "", val run: Boolean = false, val photo: String? = null, val scoped: Boolean = false, val folder: String? = null) :
+    Route
 
 @Serializable data object SettingsRoute : Route
 
@@ -126,7 +129,9 @@ data class SearchRoute(val query: String = "", val run: Boolean = false, val pho
 
 @Serializable data object StatusRoute : Route
 
-@Serializable data class PlayerRoute(val uri: String, val mime: String, val startMs: Long, val title: String, val origin: String = "") : Route
+/** [query]: the search it was opened from, whose other matching moments the player lists; empty from a list. */
+@Serializable
+data class PlayerRoute(val uri: String, val mime: String, val startMs: Long, val title: String, val origin: String = "", val query: String = "") : Route
 
 /** [matched]: a search matched on [page]; false when the PDF opens at its start (from a list, or found by name). */
 @Serializable data class PdfRoute(val uri: String, val page: Int, val title: String, val matched: Boolean = false, val query: String = "") : Route
@@ -150,6 +155,9 @@ private class Moves(private val stack: NavBackStack<Route>, private val lifecycl
     private val settled get() = lifecycle.currentState == Lifecycle.State.RESUMED
 
     val go: (Route) -> Unit = { if (settled) stack.goTo(it) }
+
+    /** The path bar's steps: up to a folder above this one, or to Folders ([goUpTo]). */
+    val up: (Route) -> Unit = { if (settled) stack.goUpTo(it) }
     val back: () -> Unit = { if (settled && stack.size > 1) stack.removeAt(stack.lastIndex) }
 
     /** Previous and Next file: the new viewer takes this one's place, so Back still returns to the list and playback stops. */
@@ -166,6 +174,28 @@ private fun NavBackStack<Route>.goTo(route: Route) {
         route.isViewer && lastOrNull()?.isViewer == true -> set(lastIndex, route)
         else -> add(route)
     }
+}
+
+/**
+ * Up to [target], a folder above the current one or Folders itself: back to it when it is on the stack; otherwise it
+ * takes the place of the folders under it on top (a folder opened by Show in folder from Search or Home), so Back from
+ * it does not return to the child it was reached from.
+ */
+internal fun MutableList<Route>.goUpTo(target: Route) {
+    val at = indexOf(target)
+    if (at >= 0) {
+        while (lastIndex > at) removeAt(lastIndex)
+        return
+    }
+    while (size > 1 && (last() as? BrowseRoute)?.folder?.let { target.holds(it) } == true) removeAt(lastIndex)
+    add(target)
+}
+
+/** Whether [folder] is under this route: every folder is under Folders; a folder's own subfolders, under it. */
+private fun Route.holds(folder: String): Boolean = when (this) {
+    FoldersRoute -> true
+    is BrowseRoute -> this.folder != null && (this.folder.isEmpty() || folder.startsWith(this.folder + "/"))
+    else -> false
 }
 
 // Entry tags the transitions read, since a scene holds entries, not routes.
@@ -210,9 +240,10 @@ private fun PaneScaffoldDirective.panes(partitions: Int) = PaneScaffoldDirective
 /** A kind Home's Browse lists, as the list it opens. Documents holds PDFs too and opens the PDFs when there are any. */
 fun BrowseKind.route() = BrowseRoute(kind = (kinds.firstOrNull { it == Kind.PDF } ?: kinds.first()).name, title = title)
 
-/** The rail's places: Home, each kind Browse lists, and Settings; seven at most, Material's limit for a rail. */
-// Search is a place of its own, as in Google Photos, so it is one tap away from every other place.
-private fun railPlaces(facts: HomeFacts?): List<Route> = listOf(HomeRoute, SearchRoute()) + facts?.browse.orEmpty().take(4).map { it.route() } + SettingsRoute
+/** The rail's places: Home, Search, Folders, the first kinds Browse lists, and Settings; seven at most, Material's limit for a rail. */
+// Search is a place of its own, as in Google Photos, so it is one tap away from every other place; Folders too, as in Files.
+private fun railPlaces(facts: HomeFacts?): List<Route> =
+    listOf(HomeRoute, SearchRoute(), FoldersRoute) + facts?.browse.orEmpty().take(3).map { it.route() } + SettingsRoute
 
 @Composable
 private fun RailItem(place: Route, selected: Boolean, type: NavigationSuiteType, open: (Route) -> Unit) {
@@ -220,6 +251,7 @@ private fun RailItem(place: Route, selected: Boolean, type: NavigationSuiteType,
         is BrowseRoute -> kindIcon(Kind.entries.firstOrNull { it.name == place.kind } ?: Kind.OTHER) to place.title
         SettingsRoute -> R.drawable.ic_settings to Words.strings.appSettings
         is SearchRoute -> R.drawable.ic_search to Words.strings.searchAction
+        FoldersRoute -> R.drawable.ic_folder to Words.strings.folders
         else -> R.drawable.ic_home to Words.strings.home
     }
     NavigationSuiteItem(
@@ -236,14 +268,20 @@ private fun Scene<Route>.tagged(tag: Map<String, String>) = entries.lastOrNull()
 private fun AnimatedContentTransitionScope<Scene<Route>>.matchesSearchPill(): Boolean =
     (initialState.tagged(search) && targetState.tagged(pill)) || (initialState.tagged(pill) && targetState.tagged(search))
 
+/** Short, so quick taps through folders and Back settle before the next one. */
+private const val PAGE_MS = 180
+
+/** Search's pill growing into the search page and back. */
+private const val SEARCH_MS = 220
+
 private fun AnimatedContentTransitionScope<Scene<Route>>.pageEnter(direction: SlideDirection): EnterTransition {
-    val fade = fadeIn(tween(300))
-    return if (matchesSearchPill()) fade else slideIntoContainer(direction, tween(300)) { it / 8 } + fade
+    val fade = fadeIn(tween(PAGE_MS))
+    return if (matchesSearchPill()) fade else slideIntoContainer(direction, tween(PAGE_MS)) { it / 8 } + fade
 }
 
 private fun AnimatedContentTransitionScope<Scene<Route>>.pageExit(direction: SlideDirection): ExitTransition {
-    val fade = fadeOut(tween(300))
-    return if (matchesSearchPill()) fade else slideOutOfContainer(direction, tween(300)) { it / 8 } + fade
+    val fade = fadeOut(tween(PAGE_MS))
+    return if (matchesSearchPill()) fade else slideOutOfContainer(direction, tween(PAGE_MS)) { it / 8 } + fade
 }
 
 private fun predictiveDirection(edge: Int): SlideDirection = when (edge) {
@@ -263,7 +301,14 @@ private fun AnimatedContentTransitionScope<Scene<Route>>.pop(direction: SlideDir
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3AdaptiveApi::class)
 @Composable
-fun AppNav(modifier: Modifier = Modifier, retriever: Retriever = koinInject(), statusRequest: Int = 0, searchRequest: Pair<Int, String>? = null) {
+fun AppNav(
+    modifier: Modifier = Modifier,
+    retriever: Retriever = koinInject(),
+    statusRequest: Int = 0,
+    searchRequest: Pair<Int, String>? = null,
+    photoSearchRequest: Pair<Int, String>? = null,
+    openStarredRequest: Int = 0,
+) {
     val koin = getKoin()
     val setUp by retriever.setUp.collectAsStateWithLifecycle()
     if (setUp == null) return
@@ -307,15 +352,27 @@ fun AppNav(modifier: Modifier = Modifier, retriever: Retriever = koinInject(), s
     val railType = NavigationSuiteScaffoldDefaults.navigationSuiteType(adaptive)
     val rail = railType == NavigationSuiteType.WideNavigationRailCollapsed && stack.firstOrNull() == HomeRoute
     val places = railPlaces(facts)
-    // A search with words is still the Search place.
-    val here = stack.asReversed().firstOrNull { it in places || it is SearchRoute }?.let { if (it is SearchRoute) SearchRoute() else it }
+    // A search with words is still the Search place; any folder is the Folders place.
+    val here = stack.asReversed().firstNotNullOfOrNull {
+        when {
+            it is SearchRoute -> SearchRoute()
+            it is BrowseRoute && it.folder != null -> FoldersRoute
+            it in places -> it
+            else -> null
+        }
+    }
     val openPlace = { place: Route ->
         while (stack.size > 1) stack.removeAt(stack.lastIndex)
         if (place != HomeRoute) stack.add(place)
     }
     LaunchedEffect(statusRequest) { if (statusRequest > 0) stack.goTo(StatusRoute) }
     LaunchedEffect(searchRequest) { searchRequest?.let { stack.goTo(if (it.second.isEmpty()) SearchRoute() else SearchRoute(it.second, run = true)) } }
-    app.retriever.files.FileActionsHost(retriever) {
+    LaunchedEffect(photoSearchRequest) { photoSearchRequest?.let { stack.goTo(SearchRoute(photo = it.second)) } }
+    LaunchedEffect(openStarredRequest) {
+        if (openStarredRequest > 0) stack.goTo(BrowseRoute(title = Words.strings.starredSection, starredOnly = true))
+    }
+    val openPerson = { p: Person -> stack.goTo(BrowseRoute(person = p.id, title = Words.personTitle(p.name))) }
+    app.retriever.files.FileActionsHost(retriever, onOpenPerson = openPerson) {
         SharedTransitionLayout {
             // The rail sits in each scene but a photo's or video's, which covers the window over it (RailDecorator).
             val railDecorator = rememberRailDecorator(this, shown = { rail }, fullWindow = { it.entries.lastOrNull()?.metadata?.get(FULL_WINDOW) == true }) {
@@ -323,7 +380,7 @@ fun AppNav(modifier: Modifier = Modifier, retriever: Retriever = koinInject(), s
             }
             val searchBounds = @Composable { scope: AnimatedVisibilityScope, expanded: Boolean ->
                 val contentState = rememberSharedContentState("search")
-                val corner by scope.transition.animateDp(transitionSpec = { tween(300) }, label = "searchCorner") { state ->
+                val corner by scope.transition.animateDp(transitionSpec = { tween(SEARCH_MS) }, label = "searchCorner") { state ->
                     val fullscreen = if (expanded) state == EnterExitState.Visible else state != EnterExitState.Visible
                     if (fullscreen) 0.dp else SearchBarDefaults.InputFieldHeight / 2
                 }
@@ -338,9 +395,9 @@ fun AppNav(modifier: Modifier = Modifier, retriever: Retriever = koinInject(), s
                 Modifier.sharedBounds(
                     contentState,
                     scope,
-                    enter = fadeIn(tween(300)),
-                    exit = fadeOut(tween(300)),
-                    boundsTransform = { _, _ -> tween(300) },
+                    enter = fadeIn(tween(SEARCH_MS)),
+                    exit = fadeOut(tween(SEARCH_MS)),
+                    boundsTransform = { _, _ -> tween(SEARCH_MS) },
                     resizeMode = ResizeMode.RemeasureToBounds,
                     clipInOverlayDuringTransition = OverlayClip(shape),
                 ).clip(shape)
@@ -397,19 +454,27 @@ fun AppNav(modifier: Modifier = Modifier, retriever: Retriever = koinInject(), s
                     entry<SearchRoute>(metadata = search + list) { route ->
                         val scope = LocalNavAnimatedContentScope.current
                         val m = moves()
-                        SearchScreen(route, m.go, m.back, searchBounds(scope, true), photoMorph)
+                        SearchScreen(route, m.go, m.back, searchBounds(scope, true), photoMorph, initialFolder = route.folder)
                     }
                     entry<BrowseRoute>(metadata = list) { route ->
                         val m = moves()
-                        BrowseScreen(route, m.go, m.back.takeUnless { railPlace(route) }, morph = photoMorph, onSearch = barSearch)
+                        BrowseScreen(
+                            route,
+                            m.go,
+                            m.back.takeUnless { railPlace(route) },
+                            onNavigateUp = m.up,
+                            morph = photoMorph,
+                            onSearch = barSearch,
+                            onSearchFolder = { folder -> m.go(SearchRoute(folder = folder)) },
+                        )
                     }
                     entry<SettingsRoute> { route ->
                         val m = moves()
                         SettingsScreen(m.back.takeUnless { railPlace(route) }, onStatus = { m.go(StatusRoute) })
                     }
-                    entry<FoldersRoute> {
+                    entry<FoldersRoute> { route ->
                         val m = moves()
-                        FoldersScreen(m.go, m.back, onSearch = barSearch)
+                        FoldersScreen(m.go, m.back.takeUnless { railPlace(route) }, onSearch = barSearch)
                     }
                     entry<DuplicatesRoute> {
                         val m = moves()
@@ -422,7 +487,7 @@ fun AppNav(modifier: Modifier = Modifier, retriever: Retriever = koinInject(), s
                     // A video opens as a photo does: it grows from its tile over the page, which stays put.
                     entry<PlayerRoute>(clazzContentKey = { it.toString() }, metadata = fullWindow) { route ->
                         val m = moves()
-                        PlayerScreen(route, m.back, m.replace, morph = photoMorph)
+                        PlayerScreen(route, m.back, m.replace, morph = photoMorph, query = route.query)
                     }
                     entry<PdfRoute>(metadata = viewer) { route ->
                         val m = moves()
@@ -430,7 +495,8 @@ fun AppNav(modifier: Modifier = Modifier, retriever: Retriever = koinInject(), s
                     }
                     // Only the backdrop and bar fade: the photo itself is the tile, growing.
                     entry<PhotoRoute>(clazzContentKey = { it.toString() }, metadata = fullWindow) { route ->
-                        PhotoScreen(route, moves().back, morph = photoMorph)
+                        val m = moves()
+                        PhotoScreen(route, m.back, morph = photoMorph, onFindSimilar = { uri -> m.go(SearchRoute(photo = uri)) })
                     }
                     entry<DocRoute>(metadata = viewer) { route ->
                         val m = moves()

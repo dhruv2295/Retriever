@@ -86,6 +86,8 @@ class IndexEngine(
     /** Asked per file: how many of the next files may be read while this one embeds (see readAhead, [readAheadDepth])? */
     private val readAheadDepth: (DeviceState) -> Int = { 0 },
     private val readAheadContext: CoroutineContext = Dispatchers.Default,
+    /** Changes when the person asks for a file or folder to be read next, so the page read before it is read again. */
+    private val queueVersion: () -> Long = { 0L },
 ) {
     /** Before every file, [policyStop] and then [stopReason], with the charger required when [requireCharging] (tests, the eval). */
     suspend fun runBatch(budget: Duration, requireCharging: Boolean = false, deepen: Boolean = false): BatchResult {
@@ -100,6 +102,7 @@ class IndexEngine(
         // The reads ahead, in order: always the first ones of [files], or once no file is left, of [words].
         val ahead = ArrayDeque<Ahead>()
         val scope = CoroutineScope(currentCoroutineContext())
+        var queueSeen = queueVersion()
 
         // While a file or a photo's words embed on the GPU or NPU the CPU is free, so the next ones' decode and OCR run beside
         // it. Never on CPU inference (the two would share cores) and never while the app is in use (its frames come first).
@@ -153,6 +156,13 @@ class IndexEngine(
                 val state = monitor.state()
                 (policyStop?.invoke() ?: stopReason(now, state, requireCharging))?.let { return stop(it) }
                 if (configurationChanged()) return stop(StopReason.BUDGET)
+                // A file asked for jumps the page already taken: its reads ahead are given back and the queue read again.
+                val version = queueVersion()
+                if (version != queueSeen) {
+                    queueSeen = version
+                    dropAhead()
+                    files.clear()
+                }
                 if (files.isEmpty()) files += pendingPage()
                 val next = files.removeFirstOrNull()
                 if (next != null) {

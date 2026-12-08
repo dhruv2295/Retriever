@@ -1458,4 +1458,124 @@ internal object Japanese : Strings {
     override val onlyInICloudNow = "iCloudにのみ保存されていて、現在接続がない可能性があります。"
 
     override val downloadingFromICloud = "iCloudからダウンロード中"
+
+    // FolderExplorer
+    override val sortRecent = "最近"
+
+    override val sortMostFiles = "ファイル数順"
+
+    override val sortSmart = "おすすめ順"
+
+    override val gridView = "グリッド表示"
+
+    override val listView = "リスト表示"
+
+    override val selectAll = "すべて選択"
+
+    override val deselectAll = "すべて選択解除"
+
+    override fun selectedCountWithSize(n: Long, size: String) = "${selectedCount(n)} · $size"
+
+    override fun folderSummary(subfolders: Int, files: Long, size: String) = listOfNotNull(
+        "${count(subfolders.toLong(), "個")}のフォルダ".takeIf { subfolders > 0 },
+        files(files).takeIf { files > 0 || subfolders == 0 },
+        size.ifEmpty { null },
+    ).joinToString(" · ")
+
+    override val searchInFolder = "このフォルダ内を検索"
+
+    override fun inFolderChip(folder: String) = "フォルダ：$folder"
+
+    override val processFolderFirst = "このフォルダを先に処理"
+
+    override val folderPrioritized = "次にこのフォルダを処理します"
+
+    // Viewer
+    override val textInPhoto = "テキスト"
+
+    override val copyAllText = "すべてコピー"
+
+    override val textCopied = "テキストをコピーしました"
+
+    override val noTextInPhoto = "この写真に文字は見つかりませんでした"
+
+    override val searchInPdf = "PDF内を検索"
+
+    override val goToPage = "ページへ移動"
+
+    override fun pageRangeHint(count: Int) = "1 – ${formatCount(count.toLong())}"
+
+    override val goAction = "移動"
+
+    override val momentsInVideo = "一致する場面"
+
+    override val processNow = "今すぐ処理"
+
+    override val filePrioritized = "次にこのファイルを処理します"
+
+    override val peopleInPhoto = "この写真の人物"
+
+    // SearchFilters
+    override val sortRelevance = "関連度順"
+
+    override val anyTime = "期間指定なし"
+
+    override val last7Days = "過去7日間"
+
+    override val last30Days = "過去30日間"
+
+    override val thisYear = "今年"
+
+    override val filterDate = "日付"
+
+    override val clearFilter = "クリア"
+
+    override val saveSearch = "検索を保存"
+
+    override val removeSavedSearch = "保存した検索を削除"
+
+    override val savedSearches = "保存した検索"
+
+    override val searchSaved = "検索をホームに保存しました"
+
+    override val searchRemoved = "保存した検索から削除しました"
+
+    // Duplicates and similar shots
+    override val exactCopies = "完全な重複"
+
+    override val similarShots = "似ている写真"
+
+    override val smartSelect = "おまかせ選択"
+
+    override val keepOldest = "最も古いものを残す"
+
+    override val keepNewest = "最も新しいものを残す"
+
+    override val keepLargest = "最も大きいものを残す"
+
+    override val clearSelection = "選択を解除"
+
+    override val lookingForSimilarShots = "似ている写真を探しています…"
+
+    override val noSimilarShotsFound = "似ている写真は見つかりませんでした"
+
+    override val similarShotsHint = "連写やほぼ同じ写真を見つけるには、「説明で検索」用に写真を処理してください。"
+
+    override fun similarShotsCount(n: Long) = "似ている写真${count(n, "枚")}"
+
+    // Widget
+    override val widgetSearchHint = "ファイルを検索…"
+
+    override val widgetDescription = "端末内の写真、スクリーンショット、ドキュメント、動画を検索"
+
+    // Document viewer
+    override val renderedView = "整形表示"
+
+    override val rawView = "ソース表示"
+
+    override val searchInDoc = "ドキュメント内を検索"
+
+    override val copyDocument = "テキストをコピー"
+
+    override val previewTruncated = "大きなファイルの先頭部分を表示しています"
 }

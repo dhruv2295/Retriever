@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.retriever.R
 import app.retriever.access.AccessService
 import app.retriever.core.DeviceWords
+import app.retriever.core.Person
 import app.retriever.core.Retriever
 import app.retriever.core.SourceFile
 import app.retriever.core.Words
@@ -309,8 +310,9 @@ internal fun FilePressMenu(
     }
 }
 
+/** Carries out [FileActions]' requests over [content]. [onOpenPerson]: a person tapped in File info, to open their photos. */
 @Composable
-internal fun FileActionsHost(retriever: Retriever, content: @Composable () -> Unit) {
+internal fun FileActionsHost(retriever: Retriever, onOpenPerson: ((Person) -> Unit)? = null, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val actions = org.koin.compose.koinInject<FileActions>()
@@ -416,7 +418,7 @@ internal fun FileActionsHost(retriever: Retriever, content: @Composable () -> Un
     }
     val r = request ?: return
     when (r.action) {
-        FileAction.INFO -> FileInfoSheet(retriever, r.file) { request = null }
+        FileAction.INFO -> FileInfoSheet(retriever, r.file, onDismiss = { request = null }, onOpenPerson = onOpenPerson)
 
         FileAction.RENAME -> AlertDialog(
             onDismissRequest = { if (!busy) request = null },

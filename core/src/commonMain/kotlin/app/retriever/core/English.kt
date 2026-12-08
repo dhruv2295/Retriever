@@ -1439,4 +1439,124 @@ internal object English : Strings {
     override val onlyInICloudNow = "It may be only in iCloud, and there's no connection right now."
 
     override val downloadingFromICloud = "Downloading from iCloud"
+
+    // FolderExplorer
+    override val sortRecent = "Recent"
+
+    override val sortMostFiles = "Most files"
+
+    override val sortSmart = "Recommended"
+
+    override val gridView = "Grid view"
+
+    override val listView = "List view"
+
+    override val selectAll = "Select all"
+
+    override val deselectAll = "Deselect all"
+
+    override fun selectedCountWithSize(n: Long, size: String) = "${selectedCount(n)} · $size"
+
+    override fun folderSummary(subfolders: Int, files: Long, size: String) = listOfNotNull(
+        plural(subfolders.toLong(), "folder").takeIf { subfolders > 0 },
+        files(files).takeIf { files > 0 || subfolders == 0 },
+        size.ifEmpty { null },
+    ).joinToString(" · ")
+
+    override val searchInFolder = "Search in this folder"
+
+    override fun inFolderChip(folder: String) = "In: $folder"
+
+    override val processFolderFirst = "Process this folder first"
+
+    override val folderPrioritized = "Processing this folder next"
+
+    // Viewer
+    override val textInPhoto = "Text"
+
+    override val copyAllText = "Copy all"
+
+    override val textCopied = "Text copied"
+
+    override val noTextInPhoto = "No text found in this photo"
+
+    override val searchInPdf = "Find in PDF"
+
+    override val goToPage = "Go to page"
+
+    override fun pageRangeHint(count: Int) = "1 – ${formatCount(count.toLong())}"
+
+    override val goAction = "Go"
+
+    override val momentsInVideo = "Matching moments"
+
+    override val processNow = "Process now"
+
+    override val filePrioritized = "Processing this file next"
+
+    override val peopleInPhoto = "People in this photo"
+
+    // SearchFilters
+    override val sortRelevance = "Best match"
+
+    override val anyTime = "Any time"
+
+    override val last7Days = "Last 7 days"
+
+    override val last30Days = "Last 30 days"
+
+    override val thisYear = "This year"
+
+    override val filterDate = "Date"
+
+    override val clearFilter = "Clear"
+
+    override val saveSearch = "Save search"
+
+    override val removeSavedSearch = "Remove saved search"
+
+    override val savedSearches = "Saved searches"
+
+    override val searchSaved = "Search saved to Home"
+
+    override val searchRemoved = "Removed from saved searches"
+
+    // Duplicates and similar shots
+    override val exactCopies = "Exact copies"
+
+    override val similarShots = "Similar shots"
+
+    override val smartSelect = "Smart select"
+
+    override val keepOldest = "Keep oldest"
+
+    override val keepNewest = "Keep newest"
+
+    override val keepLargest = "Keep largest"
+
+    override val clearSelection = "Clear selection"
+
+    override val lookingForSimilarShots = "Looking for similar shots…"
+
+    override val noSimilarShotsFound = "No similar shots found"
+
+    override val similarShotsHint = "Process photos with search by description to find burst and near-duplicate shots."
+
+    override fun similarShotsCount(n: Long) = plural(n, "similar shot")
+
+    // Widget
+    override val widgetSearchHint = "Search your files…"
+
+    override val widgetDescription = "Search your photos, screenshots, documents and videos on device"
+
+    // Document viewer
+    override val renderedView = "Formatted view"
+
+    override val rawView = "Raw source"
+
+    override val searchInDoc = "Find in document"
+
+    override val copyDocument = "Copy text"
+
+    override val previewTruncated = "Showing the start of a large file"
 }

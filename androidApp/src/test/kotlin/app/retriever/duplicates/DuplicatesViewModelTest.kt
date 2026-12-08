@@ -6,6 +6,7 @@ import android.content.ContentProvider
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Intent
+import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.MediaStore
@@ -18,6 +19,7 @@ import app.retriever.access.AccessService
 import app.retriever.core.Backend
 import app.retriever.core.Changes
 import app.retriever.core.ContentHasher
+import app.retriever.core.DIMS
 import app.retriever.core.DeviceMonitor
 import app.retriever.core.DeviceProbe
 import app.retriever.core.DeviceProfile
@@ -31,9 +33,11 @@ import app.retriever.core.ModelBuild
 import app.retriever.core.Piece
 import app.retriever.core.Platform
 import app.retriever.core.Retriever
+import app.retriever.core.Signature
 import app.retriever.core.SourceFile
 import app.retriever.core.Store
 import app.retriever.core.Thermal
+import app.retriever.core.Vector
 import app.retriever.core.android.SafSource
 import app.retriever.core.db.IndexDb
 import app.retriever.indexing.IndexService
@@ -50,6 +54,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -121,6 +126,33 @@ class DuplicatesViewModelTest {
     }
 
     @After fun tearDown() = Dispatchers.resetMain()
+
+    // Similar shots: a, b and c look alike (oldest a, largest b, newest c); a2 is a's exact copy with no picture vector.
+    private val shotA = shot(11, "a.jpg", size = 70_000, at = 1_000)
+    private val shotB = shot(12, "b.jpg", size = 200_000, at = 2_000)
+    private val shotC = shot(13, "c.jpg", size = 90_000, at = 3_000)
+    private val copyA = shot(14, "a2.jpg", size = 70_000, at = 5_000, takenAt = null)
+
+    private fun shot(id: Int, name: String, size: Long, at: Long, takenAt: Long? = at) =
+        SourceFile("content://media/external/file/$id", name, "/DCIM", "image/jpeg", Kind.PHOTO, size, at, takenAt)
+
+    /** A retriever whose index has [shotA], [shotB] and [shotC] with near-identical picture vectors, plus [copyA]. */
+    private suspend fun similarRetriever(): Retriever {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        val retriever = retrieverOver(driver, files = listOf(shotA, shotB, shotC, copyA))
+        retriever.indexBatch(1.minutes)
+        val store = Store(driver)
+        val sig = Signature("FAKE/vt70/d256")
+        store.resetForModel(sig)
+        listOf(shotA to 0.10f, shotB to 0.12f, shotC to 0.14f).forEach { (file, y) ->
+            val raw = FloatArray(DIMS)
+            raw[0] = 1f
+            raw[1] = y
+            val v = Vector.of(raw, sig)
+            store.replaceChunks(store.fileByUri(file.uri)!!.id, listOf(Store.NewChunk(1, "", null, v, visual = true)))
+        }
+        return retriever
+    }
 
     @Test
     @Config(shadows = [NoFileAccess::class, DeleteRequestShadow::class])
@@ -197,6 +229,103 @@ class DuplicatesViewModelTest {
         assertEquals(1, s.failed)
         assertEquals(setOf(newer.uri), s.selected)
     }
+
+    @Test fun smartSelectKeepsTheChosenFileOfEachExactGroup() = runTest {
+        val vm = viewModel(similarRetriever())
+        val s = vm.state.first { !it.scanning }
+        assertEquals(listOf(setOf(shotA.uri, copyA.uri)), s.groups.map { g -> g.files.map { it.uri }.toSet() })
+
+        vm.smartSelect(KeepStrategy.NEWEST)
+        assertEquals(setOf(shotA.uri), vm.state.value.selected)
+        vm.smartSelect(KeepStrategy.OLDEST)
+        assertEquals(setOf(copyA.uri), vm.state.value.selected)
+        // Copies share a size, so the newest wins the tie.
+        vm.smartSelect(KeepStrategy.LARGEST)
+        assertEquals(setOf(shotA.uri), vm.state.value.selected)
+        vm.clearSelection()
+        assertTrue(vm.state.value.selected.isEmpty())
+    }
+
+    @Test fun similarShotsAreFoundOnFirstSwitchThenKeptWithTheirOwnSelection() = runTest {
+        val vm = viewModel(similarRetriever())
+        vm.state.first { !it.scanning }
+        assertFalse(vm.state.value.similarScanned)
+
+        vm.setMode(CleanupMode.SIMILAR)
+        assertTrue(vm.state.value.scanningSimilar)
+        val s = vm.state.first { it.similarScanned }
+        assertFalse(s.scanningSimilar)
+        assertNull(s.similarError)
+        assertEquals(listOf(listOf(shotA, shotB, shotC).map { it.uri }), s.similarGroups.map { g -> g.files.map { it.uri } })
+        // Alike is not the same: nothing is picked until the person picks.
+        assertTrue(s.selected.isEmpty())
+
+        vm.smartSelect(KeepStrategy.OLDEST)
+        assertEquals(setOf(shotB.uri, shotC.uri), vm.state.value.selected)
+        vm.smartSelect(KeepStrategy.NEWEST)
+        assertEquals(setOf(shotA.uri, shotB.uri), vm.state.value.selected)
+        vm.smartSelect(KeepStrategy.LARGEST)
+        assertEquals(setOf(shotA.uri, shotC.uri), vm.state.value.selected)
+
+        // Each mode keeps its own selection, and the shots aren't looked for again.
+        vm.setMode(CleanupMode.EXACT)
+        assertEquals(setOf(copyA.uri), vm.state.value.selected)
+        vm.setMode(CleanupMode.SIMILAR)
+        assertFalse(vm.state.value.scanningSimilar)
+        assertEquals(setOf(shotA.uri, shotC.uri), vm.state.value.selected)
+        vm.clearSelection()
+        assertTrue(vm.state.value.selected.isEmpty())
+    }
+
+    @Test fun deletingSimilarShotsKeepsOneAndUpdatesBothModes() = runTest {
+        Robolectric.setupContentProvider(DeletesEverything::class.java, MediaStore.AUTHORITY)
+        DeletesEverything.deleted.clear()
+        val vm = viewModel(similarRetriever())
+        vm.state.first { !it.scanning }
+        vm.setMode(CleanupMode.SIMILAR)
+        vm.state.first { it.similarScanned }
+
+        vm.toggle(shotA.uri)
+        vm.toggle(shotB.uri)
+        // The last shot of the group stays.
+        vm.toggle(shotC.uri)
+        assertTrue(vm.state.value.keepOne)
+        assertEquals(setOf(shotA.uri, shotB.uri), vm.state.value.selected)
+        vm.toggle(shotB.uri)
+        assertEquals(70_000L, vm.selectedBytes(vm.state.value))
+
+        vm.deleteSelected()
+        val s = vm.state.first { !it.deleting }
+        assertEquals(listOf(Uri.parse(shotA.uri)), DeletesEverything.deleted)
+        assertEquals(0, s.failed)
+        assertTrue(s.selected.isEmpty())
+        assertEquals(listOf(listOf(shotB.uri, shotC.uri)), s.similarGroups.map { g -> g.files.map { it.uri } })
+        // a's exact copy has nothing left to be a copy of, so the exact copies' group and its selection go too.
+        assertTrue(s.groups.isEmpty())
+        assertTrue(s.parkedSelected.isEmpty())
+    }
+}
+
+/** MediaStore that deletes whatever it is asked to, and remembers what. */
+class DeletesEverything : ContentProvider() {
+    companion object {
+        val deleted = mutableListOf<Uri>()
+    }
+
+    override fun onCreate() = true
+
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor? = null
+
+    override fun getType(uri: Uri): String? = null
+
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+
+    override fun delete(uri: Uri, selection: String?, args: Array<out String>?): Int {
+        deleted += uri
+        return 1
+    }
+
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
 }
 
 /** MediaStore's answer to the one thing the deleter asks: every file here is a photo. */

@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 class MigrationTest {
     @Test
     fun version1FilesGainPartialAndWhatTheOldCapsCutIsReadAgain() {
-        assertEquals(12L, IndexDb.Schema.version)
+        assertEquals(13L, IndexDb.Schema.version)
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         createOldSchema(driver, version = 1)
         driver.execute(
@@ -330,6 +330,7 @@ class MigrationTest {
     @Test
     fun version10GainsEmptyPeopleTablesAndEveryPhotoWaitsForFaces() {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { IndexDb.Schema.create(it) }
+        asVersion12(driver)
         listOf("faces", "persons", "face_reads").forEach { driver.execute(null, "DROP TABLE $it", 0) }
         driver.execute(
             null,
@@ -350,6 +351,7 @@ class MigrationTest {
     @Test
     fun version11FilesWithAFewWordsLeftOnAPageAreReadAgain() {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { IndexDb.Schema.create(it) }
+        asVersion12(driver)
         driver.execute(
             null,
             "INSERT INTO files (id, uri, name, folder, mime, kind, size, modified_at, state) VALUES " +
@@ -371,6 +373,35 @@ class MigrationTest {
         assertEquals(FileState.PENDING, store.fileByUri("statement")!!.state)
         assertEquals(FileState.INDEXED, store.fileByUri("letter")!!.state)
         assertEquals(4L, count(driver, "SELECT COUNT(*) FROM chunks"))
+    }
+
+    /** Version 13 adds a priority to every file, none asked for yet, and the saved searches' table; nothing read is lost. */
+    @Test
+    fun version12FilesGainNoPriorityAndSavedSearchesStartEmpty() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { IndexDb.Schema.create(it) }
+        asVersion12(driver)
+        driver.execute(
+            null,
+            "INSERT INTO files (id, uri, name, folder, mime, kind, size, modified_at, state, attempts) VALUES " +
+                "(1, 'lease', 'lease.pdf', 'Documents', 'application/pdf', 'PDF', 10, 1, 'INDEXED', 1), " +
+                "(2, 'clip', 'clip.mp4', 'DCIM', 'video/mp4', 'VIDEO', 10, 2, 'SKIPPED', 3)",
+            0,
+        )
+        driver.execute(null, "INSERT INTO chunks (file_id, ordinal, locator, text, content) VALUES (1, 1, 'p. 1', 'rent', 1)", 0)
+
+        IndexDb.Schema.migrate(driver, 12, IndexDb.Schema.version).value
+
+        val store = Store(driver)
+        assertEquals(0L, store.fileByUri("lease")!!.priority)
+        assertEquals(FileState.INDEXED, store.fileByUri("lease")!!.state)
+        assertEquals(FileState.SKIPPED, store.fileByUri("clip")!!.state)
+        assertEquals("rent", store.chunkTexts(1).single().text)
+        assertEquals(emptyList(), store.savedSearches())
+        store.saveSearch("rent", 5)
+        assertEquals(listOf("rent"), store.savedSearches())
+        assertEquals(1L, store.prioritizeFile("clip", 7))
+        assertEquals(7L, store.fileByUri("clip")!!.priority)
+        assertEquals(FileState.PENDING, store.fileByUri("clip")!!.state)
     }
 
     @Test
@@ -411,6 +442,12 @@ class MigrationTest {
             assertEquals("receipt 48213", store.chunkTexts(1).single().text)
             assertEquals(1, store.keywordSearch("48213", 10).size)
         }
+    }
+
+    /** Takes a database made by today's schema back to version 12, before 12.sqm's column and table. */
+    private fun asVersion12(driver: SqlDriver) {
+        driver.execute(null, "DROP TABLE saved_searches", 0)
+        driver.execute(null, "ALTER TABLE files DROP COLUMN priority", 0)
     }
 
     private fun indexes(driver: SqlDriver): List<String> = strings(driver, "SELECT name FROM sqlite_master WHERE type = 'index'", 0)

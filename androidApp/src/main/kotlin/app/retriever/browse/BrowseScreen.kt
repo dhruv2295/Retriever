@@ -1,6 +1,7 @@
 package app.retriever.browse
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
@@ -9,9 +10,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -21,7 +26,10 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -47,16 +55,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.retriever.R
 import app.retriever.access.AccessService
 import app.retriever.core.DeviceWords
+import app.retriever.core.FolderBreadcrumb
 import app.retriever.core.FolderNode
 import app.retriever.core.Kind
 import app.retriever.core.SourceFile
@@ -98,8 +111,6 @@ import java.time.ZoneId
 /** Start the next page when the last visible item is this close to the end. */
 private const val LOAD_AHEAD = 20
 
-private val GRID_KINDS = setOf(Kind.PHOTO, Kind.SCREENSHOT, Kind.VIDEO)
-
 /**
  * The Large files entry is every file by size; sorted another way it is just all files. Starred keeps its name. Only
  * all-files access can call the list "All files": with less (limited Photos, a few folders) it is what Retriever can see.
@@ -123,7 +134,8 @@ private const val BROWSE_ORIGIN = "browse"
 
 /**
  * [onBack] null: a top-level place (the navigation rail's), with no Back arrow. [onSearch] null hides the bar's Search,
- * when the navigation rail has it.
+ * when the navigation rail has it. In a folder, [onSearchFolder] turns the bar's Search into "Search in this folder",
+ * given the folder's path, and the path bar's steps go up with [onNavigateUp] rather than opening a page over this one.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -134,6 +146,8 @@ fun BrowseScreen(
     modifier: Modifier = Modifier,
     morph: PhotoMorph? = null,
     onSearch: (() -> Unit)? = null,
+    onSearchFolder: ((String) -> Unit)? = null,
+    onNavigateUp: (Route) -> Unit = onNavigate,
 ) {
     val vm = koinViewModel<BrowseViewModel> { parametersOf(route) }
     val access by koinInject<AccessService>().state.collectAsStateWithLifecycle()
@@ -162,7 +176,17 @@ fun BrowseScreen(
             vm.failureShown()
         }
     }
+    val notice by vm.notice.collectAsStateWithLifecycle()
+    LaunchedEffect(notice) {
+        notice?.let {
+            snackbar.showSnackbar(it)
+            vm.noticeShown()
+        }
+    }
     val subfolders by vm.subfolders.collectAsStateWithLifecycle()
+    val breadcrumbs by vm.breadcrumbs.collectAsStateWithLifecycle()
+    val folderKinds by vm.folderKinds.collectAsStateWithLifecycle()
+    val showGrid by vm.showGrid.collectAsStateWithLifecycle()
     val picked by vm.selection.picked.collectAsStateWithLifecycle()
 
     Scaffold(
@@ -184,8 +208,28 @@ fun BrowseScreen(
                     },
                     actions = {
                         // Search is reachable from every place: here in the bar, or the rail's Search on a wide window.
-                        onSearch?.let {
-                            IconButton(onClick = it) { Icon(painterResource(R.drawable.ic_search), contentDescription = Words.strings.searchAction) }
+                        // In a folder it searches that folder alone.
+                        val folder = route.folder
+                        if (folder != null && onSearchFolder != null) {
+                            IconButton(onClick = { onSearchFolder(folder) }) {
+                                Icon(painterResource(R.drawable.ic_search), contentDescription = Words.strings.searchInFolder)
+                            }
+                        } else {
+                            onSearch?.let {
+                                IconButton(onClick = it) { Icon(painterResource(R.drawable.ic_search), contentDescription = Words.strings.searchAction) }
+                            }
+                        }
+                        // A folder's sort is in the bar, leaving the page to its subfolders and files.
+                        if (folder != null && ui.files.isNotEmpty()) SortMenu(ui.sort, vm::setSort)
+                        if (folder != null && ui.files.isNotEmpty()) {
+                            IconButton(onClick = vm::toggleViewMode) {
+                                // The icon is the layout a tap switches to.
+                                if (showGrid) {
+                                    Icon(painterResource(R.drawable.ic_view_list), contentDescription = Words.strings.listView)
+                                } else {
+                                    Icon(painterResource(R.drawable.ic_grid_view), contentDescription = Words.strings.gridView)
+                                }
+                            }
                         }
                         if (ui.files.isNotEmpty()) {
                             IconButton(onClick = { vm.selection.start() }) {
@@ -224,33 +268,105 @@ fun BrowseScreen(
             morph = morph,
             folder = route.folder,
             subfolders = subfolders,
+            breadcrumbs = breadcrumbs,
             onNavigate = onNavigate,
+            onNavigateUp = onNavigateUp,
             picked = picked,
             selection = vm.selection,
             onShowFolder = { onNavigate(folderRoute(it.folder)) },
             onExcludeFolder = vm::exclude,
+            onPrioritizeFolder = vm::prioritize,
+            grid = if (route.folder != null) showGrid else null,
+            folderKinds = folderKinds,
+            onKindFilter = if (route.folder != null) vm::setKindFilter else null,
         )
     }
 }
 
-/** "All folders › DCIM › Camera": each folder above this one opens; the last, this one, is where you are. */
+/** The bar's Sort: a menu of the orders, the current one checked. */
 @Composable
-private fun PathBar(folder: String, onNavigate: (Route) -> Unit, modifier: Modifier = Modifier) {
-    val parts = folder.split('/')
-    // Scrolled from the end, so a deep folder shows where you are first.
-    Row(modifier.horizontalScroll(rememberScrollState(), reverseScrolling = true).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { onNavigate(FoldersRoute) }) { Text(Words.strings.allFolders) }
-        parts.forEachIndexed { i, part ->
-            Icon(painterResource(R.drawable.ic_keyboard_arrow_right), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            val name = part.ifEmpty { Words.strings.topLevel }
-            if (i == parts.lastIndex) {
-                Text(name, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp))
-            } else {
-                TextButton(onClick = { onNavigate(folderRoute(parts.take(i + 1).joinToString("/"))) }) { Text(name) }
+private fun SortMenu(sort: String, onSort: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(painterResource(R.drawable.ic_sort), contentDescription = Words.strings.sortMenu) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Store.Sort.entries.forEach { option ->
+                val current = sort == option.name
+                DropdownMenuItem(
+                    text = { Text(option.label()) },
+                    onClick = {
+                        open = false
+                        onSort(option.name)
+                    },
+                    trailingIcon = if (current) ({ Icon(painterResource(R.drawable.ic_check), contentDescription = null) }) else null,
+                    modifier = Modifier.semantics { selected = current },
+                )
             }
         }
     }
 }
+
+/**
+ * "All folders › DCIM › Camera": each folder above this one is a step up ([onNavigateUp]); the last, this one, is where
+ * you are. [breadcrumbs] join an app's media wrappers into one step under its name; before they are read, each part of
+ * [folder] is a step. Compact steps, so three or four levels fit across a phone.
+ */
+@Composable
+private fun PathBar(folder: String, breadcrumbs: List<FolderBreadcrumb>, onNavigateUp: (Route) -> Unit, modifier: Modifier = Modifier) {
+    val parts = breadcrumbs.ifEmpty { plainBreadcrumbs(folder) }
+    val scroll = rememberScrollState()
+    // A deep folder scrolls to its end, so where you are shows first; a short one stays at the start.
+    LaunchedEffect(folder) { snapshotFlow { scroll.maxValue }.collect { scroll.scrollTo(it) } }
+    Row(modifier.horizontalScroll(scroll).padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Crumb(Words.strings.allFolders, onClick = { onNavigateUp(FoldersRoute) })
+        parts.forEachIndexed { i, part ->
+            Icon(
+                painterResource(R.drawable.ic_keyboard_arrow_right),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val name = part.label.ifEmpty { Words.strings.topLevel }
+            Crumb(name, onClick = if (i == parts.lastIndex) null else ({ onNavigateUp(folderRoute(part.path)) }))
+        }
+    }
+}
+
+/** One step of the path bar: a folder above, tapped to go up; or, with no [onClick], this one, on a soft pill. */
+@Composable
+private fun Crumb(label: String, onClick: (() -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.background(colors.surfaceContainerHigh))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (onClick != null) colors.primary else colors.onSurface,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Each part of [folder] as its own step, until core's [FolderBreadcrumb]s are read. */
+internal fun plainBreadcrumbs(folder: String): List<FolderBreadcrumb> {
+    val parts = folder.split('/')
+    return parts.indices.map { i -> FolderBreadcrumb(parts.take(i + 1).joinToString("/"), parts[i]) }
+}
+
+private const val TOP_KEY = "top"
+
+/**
+ * An item that takes no room to the eye but is never skipped as off screen: a list scrolled to its start stays at it,
+ * where a list whose first item is a file follows that file down when folders are put above it.
+ */
+@Composable
+private fun TopAnchor() = Spacer(Modifier.fillMaxWidth().height(1.dp))
 
 /** Photos, screenshots and videos as a grid of thumbnails; everything else as rows. */
 @Composable
@@ -280,21 +396,34 @@ fun BrowseContent(
     /** A folder's own list: its path above, its [subfolders] (null until read) before its files. */
     folder: String? = null,
     subfolders: List<FolderNode>? = emptyList(),
+    /** The path bar's steps to [folder]; empty splits it at each "/". */
+    breadcrumbs: List<FolderBreadcrumb> = emptyList(),
     onNavigate: (Route) -> Unit = {},
+    /** The path bar's steps up to a folder above, or to Folders. */
+    onNavigateUp: (Route) -> Unit = onNavigate,
     /** The picked files while selecting, else null; [selection] picks them. */
     picked: Set<String>? = null,
     selection: Selection? = null,
     /** Offers Show in folder, except for a file already in [folder]. */
     onShowFolder: ((SourceFile) -> Unit)? = null,
-    /** Stop searching a subfolder; null offers no menu on them. */
+    /** Stop searching a subfolder; with [onPrioritizeFolder] null too, there is no menu on them. */
     onExcludeFolder: ((String) -> Unit)? = null,
+    /** "Process this folder first" on a subfolder. */
+    onPrioritizeFolder: ((String) -> Unit)? = null,
+    /** Thumbnails or rows; null decides by [kind]. */
+    grid: Boolean? = null,
+    /** A folder's own kinds: more than one gets chips that narrow it ([onKindFilter]) to one, chosen in [BrowseUi.kindFilter]. */
+    folderKinds: Set<Kind> = emptySet(),
+    onKindFilter: ((Kind?) -> Unit)? = null,
 ) {
     val files = ui.files
     val folders = subfolders.orEmpty()
     val nothing = files.isEmpty() && folders.isEmpty()
+    val asGrid = grid ?: (kind in GRID_KINDS)
     // Rows keep a readable width on a wide window, and the chips and caption above them share its edges, so the page
     // is one column; a grid of pictures uses the whole width.
-    val column = if (kind in GRID_KINDS) Modifier.fillMaxWidth() else Modifier.readingWidth()
+    val column = if (asGrid) Modifier.fillMaxWidth() else Modifier.readingWidth()
+    val chipKinds = KIND_ORDER.filter { it in folderKinds }
     val tint = MaterialTheme.colorScheme.secondaryContainer
 
     // While selecting, a tap or long press picks; otherwise a tap opens and a long press opens the menu.
@@ -304,10 +433,14 @@ fun BrowseContent(
     fun showFolder(file: SourceFile) = onShowFolder?.takeIf { file.folder != folder }?.let { { it(file) } }
     Box(modifier) {
         Column(Modifier.padding(top = padding.calculateTopPadding())) {
-            if (folder != null) PathBar(folder, onNavigate, column)
+            if (folder != null) PathBar(folder, breadcrumbs, onNavigateUp, column)
+            // A mixed folder narrows to one kind; a chip stays while one is chosen, so All is always a tap away.
+            if (onKindFilter != null && (chipKinds.size > 1 || ui.kindFilter != null)) {
+                KindChips(chipKinds, ui.kindFilter, onKindFilter, column)
+            }
             // Starred is ordered by when you starred, so the sort chips would not apply.
-            // A folder of folders alone has nothing for them to sort.
-            if (sortable && !starredOnly && (folder == null || files.isNotEmpty())) {
+            // A folder sorts from the bar's menu (BrowseScreen's SortMenu), leaving its page to the subfolders and files.
+            if (sortable && !starredOnly && folder == null) {
                 Row(
                     column.padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -333,7 +466,9 @@ fun BrowseContent(
                         action = Words.TRY_AGAIN to onRetry,
                     )
                 }
-            } else if (nothing && (ui.loading || subfolders == null)) {
+            } else if ((subfolders == null && (folder != null || nothing)) || (nothing && ui.loading)) {
+                // A folder's list waits for its subfolders too: files drawn first would keep their place when the
+                // folders arrive above them, opening the list past every folder.
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
             } else if (nothing) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -363,7 +498,7 @@ fun BrowseContent(
                 }
             } else {
                 val listPadding = contentPaddingFor(padding, includeTop = false)
-                if (kind in GRID_KINDS) {
+                if (asGrid) {
                     val state = rememberLazyGridState()
                     // null is the width's own column count; a pinch picks another, kept across rotation.
                     var chosen by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -383,40 +518,52 @@ fun BrowseContent(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp).pinchSteps { chosen = (state.layoutInfo.maxSpan + it).coerceIn(2, 8) },
                     ) {
-                        runs.forEach { (month, run) ->
-                            if (month != null) {
-                                stickyHeader(key = "m${run.first().id}", contentType = "month") {
-                                    Text(
-                                        month,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        modifier = Modifier.fillMaxWidth().background(
-                                            MaterialTheme.colorScheme.surface,
-                                        ).padding(horizontal = 4.dp, vertical = 8.dp),
-                                    )
+                        // The first item, always there, holds the list at its top when folders arrive above the files.
+                        item(key = TOP_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = TOP_KEY) { TopAnchor() }
+                        items(folders, key = { "f" + it.path }, span = { GridItemSpan(maxLineSpan) }, contentType = { "folder" }) { node ->
+                            FolderRow(
+                                node,
+                                onOpen = { onNavigate(folderRoute(node.path)) },
+                                onExclude = onExcludeFolder?.let { { it(node.path) } },
+                                onPrioritize = onPrioritizeFolder?.let { { it(node.path) } },
+                            )
+                        }
+                        if (files.isNotEmpty()) {
+                            runs.forEach { (month, run) ->
+                                if (month != null) {
+                                    stickyHeader(key = "m${run.first().id}", contentType = "month") {
+                                        Text(
+                                            month,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            modifier = Modifier.fillMaxWidth().background(
+                                                MaterialTheme.colorScheme.surface,
+                                            ).padding(horizontal = 4.dp, vertical = 8.dp),
+                                        )
+                                    }
                                 }
-                            }
-                            items(run, key = { it.id }, contentType = { "file" }) { stored ->
-                                val on = stored.file.uri in starred
-                                FilePressMenu(
-                                    stored.file,
-                                    starred = on,
-                                    onStar = { onStar(stored.file, it) },
-                                    notThisPerson = onNotThisPerson?.let { { it(stored) } },
-                                    select = select(stored.file),
-                                    showInFolder = showFolder(stored.file),
-                                ) { menu, actions ->
-                                    ThumbCell(
-                                        file = stored.file,
-                                        onClick = { tap(stored.file) },
-                                        requestSize = with(LocalDensity.current) { request.toDp() },
-                                        readNote = Words.coverage(stored, ui.inside),
-                                        onLongClick = { press(stored.file, menu) },
-                                        onLongClickLabel = Words.strings.moreOptions,
-                                        modifier = actions,
-                                        morph = morph,
-                                        origin = BROWSE_ORIGIN,
-                                        selected = picked?.let { stored.file.uri in it },
-                                    )
+                                items(run, key = { it.id }, contentType = { "file" }) { stored ->
+                                    val on = stored.file.uri in starred
+                                    FilePressMenu(
+                                        stored.file,
+                                        starred = on,
+                                        onStar = { onStar(stored.file, it) },
+                                        notThisPerson = onNotThisPerson?.let { { it(stored) } },
+                                        select = select(stored.file),
+                                        showInFolder = showFolder(stored.file),
+                                    ) { menu, actions ->
+                                        ThumbCell(
+                                            file = stored.file,
+                                            onClick = { tap(stored.file) },
+                                            requestSize = with(LocalDensity.current) { request.toDp() },
+                                            readNote = Words.coverage(stored, ui.inside),
+                                            onLongClick = { press(stored.file, menu) },
+                                            onLongClickLabel = Words.strings.moreOptions,
+                                            modifier = actions,
+                                            morph = morph,
+                                            origin = BROWSE_ORIGIN,
+                                            selected = picked?.let { stored.file.uri in it },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -431,8 +578,15 @@ fun BrowseContent(
                         contentPadding = listPadding,
                         modifier = Modifier.fillMaxSize(),
                     ) {
+                        // The first item, always there, holds the list at its top when folders arrive above the files.
+                        item(key = TOP_KEY, contentType = TOP_KEY) { TopAnchor() }
                         items(folders, key = { "f" + it.path }, contentType = { "folder" }) { node ->
-                            FolderRow(node, onOpen = { onNavigate(folderRoute(node.path)) }, onExclude = onExcludeFolder?.let { { it(node.path) } })
+                            FolderRow(
+                                node,
+                                onOpen = { onNavigate(folderRoute(node.path)) },
+                                onExclude = onExcludeFolder?.let { { it(node.path) } },
+                                onPrioritize = onPrioritizeFolder?.let { { it(node.path) } },
+                            )
                         }
                         items(files, key = { it.id }, contentType = { "file" }) { stored ->
                             val on = stored.file.uri in starred
@@ -465,6 +619,23 @@ fun BrowseContent(
                     }
                 }
             }
+        }
+    }
+}
+
+/** The kinds a mixed folder can narrow to, in their own order; files of no known kind get no chip. */
+private val KIND_ORDER = Kind.entries - Kind.OTHER
+
+/** All, then each kind the folder holds; a row that scrolls when they don't fit. */
+@Composable
+private fun KindChips(kinds: List<Kind>, chosen: Kind?, onChoose: (Kind?) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(selected = chosen == null, onClick = { onChoose(null) }, label = { Text(Words.strings.filterAll) })
+        (kinds + listOfNotNull(chosen?.takeIf { it !in kinds })).forEach { k ->
+            FilterChip(selected = chosen == k, onClick = { onChoose(k) }, label = { Text(Words.strings.kindLabelPlural(k)) })
         }
     }
 }

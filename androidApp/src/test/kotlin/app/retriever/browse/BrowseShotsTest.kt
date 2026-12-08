@@ -1,6 +1,11 @@
 package app.retriever.browse
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -12,6 +17,8 @@ import app.retriever.core.FolderNode
 import app.retriever.core.Kind
 import app.retriever.core.SourceFile
 import app.retriever.core.Store
+import app.retriever.files.Selection
+import app.retriever.files.SelectionBar
 import app.retriever.nav.BrowseRoute
 import app.retriever.shot
 import app.retriever.ui.Format
@@ -118,6 +125,40 @@ class BrowseShotsTest {
         rule.onNodeWithText("Nothing here yet").assertDoesNotExist()
     }
 
+    /** A folder's subfolders read after its files open the list at its top, with them, not at the first file. */
+    private fun subfoldersArriveAfterFiles(kind: Kind, ext: String, initially: List<FolderNode>?) {
+        var subfolders by mutableStateOf(initially)
+        rule.setContent {
+            ShotTheme(false) {
+                BrowseContent(
+                    ui = BrowseUi(files = List(30) { stored(it, kind, ext) }, loading = false),
+                    kind = null,
+                    padding = PaddingValues(),
+                    onSort = {},
+                    onLoadMore = {},
+                    onOpen = {},
+                    filtered = true,
+                    folder = "Camera",
+                    subfolders = subfolders,
+                    grid = kind == Kind.PHOTO,
+                )
+            }
+        }
+        if (initially == null) rule.onNodeWithText("Item 0.$ext").assertDoesNotExist()
+        subfolders = listOf(FolderNode("Camera/Alpha", "Alpha", 3), FolderNode("Camera/Beta", "Beta", 4))
+        rule.waitForIdle()
+        rule.onNodeWithText("Alpha").assertIsDisplayed()
+        rule.onNodeWithText("Beta").assertIsDisplayed()
+    }
+
+    @Test fun rowsWaitForSubfoldersBeforeShowingFiles() = subfoldersArriveAfterFiles(Kind.DOC, "docx", initially = null)
+
+    @Test fun rowsStayAtTheTopWhenSubfoldersAppearAboveFiles() = subfoldersArriveAfterFiles(Kind.DOC, "docx", initially = emptyList())
+
+    @Test fun gridWaitsForSubfoldersBeforeShowingFiles() = subfoldersArriveAfterFiles(Kind.PHOTO, "jpg", initially = null)
+
+    @Test fun gridStaysAtTheTopWhenSubfoldersAppearAboveFiles() = subfoldersArriveAfterFiles(Kind.PHOTO, "jpg", initially = emptyList())
+
     @Test fun starredEmptyState() {
         content(emptyList(), null, dark = false, starredOnly = true)
         rule.onNodeWithText("Keep useful files close").assertExists()
@@ -197,5 +238,73 @@ class BrowseShotsTest {
     @Test fun emptyDark() {
         content(emptyList(), null, dark = true)
         rule.shot("browse_empty_dark")
+    }
+
+    @Test fun aPictureFolderIsAGridUnderItsSubfoldersWithKindChips() {
+        var chosen: Kind? = Kind.VIDEO
+        rule.setContent {
+            ShotTheme(false) {
+                BrowseContent(
+                    ui = BrowseUi(files = List(6) { stored(it, Kind.PHOTO, "jpg") }, loading = false),
+                    kind = null,
+                    padding = PaddingValues(),
+                    onSort = {},
+                    onLoadMore = {},
+                    onOpen = {},
+                    filtered = true,
+                    folder = "DCIM",
+                    subfolders = listOf(FolderNode("DCIM/Camera", "Camera", 120, bytes = 3_000_000, subfolderCount = 2)),
+                    grid = true,
+                    folderKinds = setOf(Kind.PHOTO, Kind.PDF, Kind.OTHER),
+                    onKindFilter = { chosen = it },
+                )
+            }
+        }
+        rule.onNodeWithText("Camera").assertExists()
+        rule.onNodeWithText("2 folders · 120 files · ${Format.bytes(3_000_000)}").assertExists()
+        rule.onNodeWithContentDescription("Photo, Item 0.jpg, ${Format.date(1_760_000_000_000)}").assertExists()
+        rule.onNodeWithText("All").assertIsSelected()
+        rule.onNodeWithText("PDFs").performClick()
+        org.junit.Assert.assertEquals(Kind.PDF, chosen)
+        rule.shot("browse_folder_grid_light")
+    }
+
+    @Test fun aFolderOfOneKindHasNoKindChips() {
+        rule.setContent {
+            ShotTheme(false) {
+                BrowseContent(
+                    ui = BrowseUi(files = List(3) { stored(it, Kind.DOC, "docx") }, loading = false),
+                    kind = null,
+                    padding = PaddingValues(),
+                    onSort = {},
+                    onLoadMore = {},
+                    onOpen = {},
+                    folder = "Documents",
+                    folderKinds = setOf(Kind.DOC, Kind.OTHER),
+                    onKindFilter = {},
+                )
+            }
+        }
+        rule.onNodeWithText("Item 0.docx").assertExists()
+        rule.onNodeWithText("All").assertDoesNotExist()
+    }
+
+    @Test fun selectAllPicksTheListThenDeselectsIt() {
+        val selection = Selection()
+        val files = List(3) { stored(it + 1, Kind.DOC, "docx").file }
+        selection.start(files.first().uri)
+        rule.setContent {
+            ShotTheme(false) {
+                val picked by selection.picked.collectAsState()
+                picked?.let { SelectionBar(selection, it, files, emptySet(), onStar = { _, _ -> }) }
+            }
+        }
+        rule.onNodeWithText("1 selected · ${Format.bytes(1_200_000)}").assertExists()
+        rule.onNodeWithContentDescription("Select all").performClick()
+        org.junit.Assert.assertEquals(files.map { it.uri }.toSet(), selection.picked.value)
+        rule.onNodeWithText("3 selected · ${Format.bytes(7_200_000)}").assertExists()
+        rule.onNodeWithContentDescription("Deselect all").performClick()
+        org.junit.Assert.assertEquals(emptySet<String>(), selection.picked.value)
+        rule.onNodeWithText("0 selected").assertExists()
     }
 }

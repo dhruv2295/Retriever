@@ -58,7 +58,16 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (providers.gradleProperty("debugSuffix").isPresent) {
+                applicationIdSuffix = ".debug"
+                manifestPlaceholders["appLabel"] = "Retriever Dev"
+            } else {
+                manifestPlaceholders["appLabel"] = "Retriever"
+            }
+        }
         release {
+            manifestPlaceholders["appLabel"] = "Retriever"
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

@@ -10,11 +10,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.retriever.core.FileState
 import app.retriever.core.Kind
+import app.retriever.core.Person
 import app.retriever.core.Question
 import app.retriever.core.ReadExtent
 import app.retriever.core.Retriever
 import app.retriever.core.SearchEngine
 import app.retriever.core.SearchPhase
+import app.retriever.core.SearchSort
 import app.retriever.core.SearchTiming
 import app.retriever.core.SourceFile
 import app.retriever.core.UpgradeStage
@@ -38,6 +40,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -57,6 +60,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.ZonedDateTime
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -66,6 +70,40 @@ class Similar(val uri: String, val label: String?, val thumb: ImageBitmap? = nul
 
 /** Search input owned by the ViewModel; the UI receives only [similar], whose thumbnail is never modified. */
 class PickedPhoto(val similar: Similar, val jpeg: ByteArray)
+
+/** The Date chip's choices, each counted back from local midnight, so today is one of the days. */
+enum class DatePreset {
+    LAST_7_DAYS,
+    LAST_30_DAYS,
+    THIS_YEAR,
+    ;
+
+    /** (from inclusive, to exclusive), epoch ms of capture time, in [now]'s zone. */
+    fun range(now: ZonedDateTime): Pair<Long, Long> {
+        val today = now.toLocalDate()
+        val (start, end) = when (this) {
+            LAST_7_DAYS -> today.minusDays(6) to today.plusDays(1)
+            LAST_30_DAYS -> today.minusDays(29) to today.plusDays(1)
+            THIS_YEAR -> today.withDayOfYear(1).let { it to it.plusYears(1) }
+        }
+        return start.atStartOfDay(now.zone).toInstant().toEpochMilli() to end.atStartOfDay(now.zone).toInstant().toEpochMilli()
+    }
+}
+
+/**
+ * A [Question] with the filters the screen sets beside it, which core's [Question] doesn't hold: the same words in
+ * another folder, date, person or order are another question.
+ */
+data class SearchQuestion(
+    val question: Question,
+    val folder: String? = null,
+    val datePreset: DatePreset? = null,
+    val personId: Long? = null,
+    val sort: SearchSort = SearchSort.RELEVANCE,
+)
+
+/** People the People chip offers: named ones only, most photos first. */
+private const val NAMED_PEOPLE = 20
 
 data class SearchUi(
     val query: String = "",
@@ -107,6 +145,19 @@ data class SearchUi(
     val photosRead: Int = 0,
     /** The answer filled its limit, so [SearchViewModel.showMore] may find more. */
     val more: Boolean = false,
+    /** Keeps the search to this folder and those under it; null, every folder. */
+    val folder: String? = null,
+    val datePreset: DatePreset? = null,
+    /** Keeps the photos showing this person; [personName] is what the chip says. */
+    val personId: Long? = null,
+    val personName: String? = null,
+    val sort: SearchSort = SearchSort.RELEVANCE,
+    /** The searches the person saved, the latest saved first. */
+    val savedSearches: List<String> = emptyList(),
+    /** What the People chip offers: named people, most photos first. */
+    val namedPeople: List<Person> = emptyList(),
+    /** A short word on what was just done (a search saved); the screen says it once and calls [SearchViewModel.noticeShown]. */
+    val notice: String? = null,
 ) {
     /** Searching by photo needs the model and, on the first run, enough photos read for it to mean something. */
     val canSearchByPhoto get() = !wordsOnly && (scope == null || photosRead >= PHOTOS_FOR_PHOTO_SEARCH)
@@ -116,6 +167,9 @@ data class SearchUi(
 
     /** What the fields ask now. A search by photo ignores the words. */
     val question: Question get() = Question(if (similar != null) "" else query.trim(), chip, similar?.uri, onlyStarred, literal, scope)
+
+    /** [question] with the screen's own filters; a search by photo looks in every folder. */
+    val searchQuestion: SearchQuestion get() = SearchQuestion(question, folder.takeIf { similar == null }, datePreset, personId, sort)
 }
 
 /** Photos read before the first run's search offers the photo button. */
@@ -132,43 +186,61 @@ private data class Input(
     val onlyStarred: Boolean = false,
     val literal: Boolean = false,
     val scope: List<Long>? = null,
+    val folder: String? = null,
+    val datePreset: DatePreset? = null,
+    val personId: Long? = null,
+    val personName: String? = null,
+    val sort: SearchSort = SearchSort.RELEVANCE,
 ) {
-    val question get() = Question(if (photo != null) "" else query.trim(), chip, photo?.similar?.uri, onlyStarred, literal, scope)
+    val question
+        get() = SearchQuestion(
+            Question(if (photo != null) "" else query.trim(), chip, photo?.similar?.uri, onlyStarred, literal, scope),
+            // A search by photo looks in every folder, so the folder chip neither narrows nor re-asks it.
+            folder.takeIf { photo == null },
+            datePreset,
+            personId,
+            sort,
+        )
 }
 
 /** A question as a search asks it: [photo] by identity, so picking the same photo again searches its new bytes. */
-private data class Ask(val question: Question, val photo: PickedPhoto?, val limit: Int = SearchTiming.LIMIT) {
-    val blank get() = photo == null && question.text.isEmpty()
+private data class Ask(val question: SearchQuestion, val photo: PickedPhoto?, val limit: Int = SearchTiming.LIMIT) {
+    val blank get() = photo == null && question.question.text.isEmpty()
 }
+
+/** What the screen shows beside the answer, gathered so [SearchViewModel.ui] combines few flows. */
+private data class Side(val recent: List<String>, val error: String?, val notice: String?, val saved: List<String>, val people: List<Person>)
 
 /** What a search said about [question], in the order it said it. */
 private sealed interface Step {
-    val question: Question
+    val question: SearchQuestion
 
     /** The fields ask something new; steps for any other question are old from here on. */
-    data class Asked(override val question: Question) : Step
+    data class Asked(override val question: SearchQuestion) : Step
 
-    data class Names(override val question: Question, val result: SearchEngine.SearchResult) : Step
+    data class Names(override val question: SearchQuestion, val result: SearchEngine.SearchResult) : Step
 
     /** A full pass started: the first, a words-only answer asked again, or a retry. */
-    data class Started(override val question: Question) : Step
+    data class Started(override val question: SearchQuestion) : Step
 
     /** Nothing yet for a word still being typed: the answer on screen stays until typing pauses. */
-    data class Waiting(override val question: Question) : Step
+    data class Waiting(override val question: SearchQuestion) : Step
 
     /** [more]: it filled its limit, so a bigger one may find more. */
-    data class Full(override val question: Question, val result: SearchEngine.SearchResult, val askAgain: Boolean, val more: Boolean) : Step
+    data class Full(override val question: SearchQuestion, val result: SearchEngine.SearchResult, val askAgain: Boolean, val more: Boolean) : Step
 
-    data class Read(override val question: Question, val extents: Map<Long, ReadExtent>) : Step
+    data class Read(override val question: SearchQuestion, val extents: Map<Long, ReadExtent>) : Step
 
-    data class Failed(override val question: Question) : Step
+    data class Failed(override val question: SearchQuestion) : Step
 }
 
 /** What the steps so far put on screen. [first] is the question whose first answer counted in [answer]. */
 private data class Shown(
-    val asked: Question? = null,
+    val asked: SearchQuestion? = null,
     val phase: SearchPhase = SearchPhase.Idle,
-    val first: Question? = null,
+    /** The question, filters and all, that put [phase] up; core's phase knows only its [Question]. */
+    val phaseFor: SearchQuestion? = null,
+    val first: SearchQuestion? = null,
     val answer: Int = 0,
     val searching: Boolean = false,
     val vectorLane: Boolean = true,
@@ -180,20 +252,33 @@ private data class Shown(
 ) {
     fun after(step: Step, quiet: () -> Boolean): Shown {
         val next = take(step)
-        val q = next.asked
+        val q = next.asked?.question
         val noMatch = q != null && next.phase.showsEmpty(q) && !phase.showsEmpty(q)
         return next.copy(noMatch = noMatch, quietNoMatch = if (noMatch) quiet() else quietNoMatch)
     }
 
     private fun take(step: Step): Shown {
-        val q = step.question
+        val key = step.question
+        val q = key.question
         if (step is Step.Asked) {
             // Retyping the same words is a new search: its first answer counts again.
             // Not searching yet: typed words wait for the pause, and the search marks itself when it starts.
-            return if (q.text.isEmpty() && q.similarTo == null) Shown(q, answer = answer, quietNoMatch = quietNoMatch) else copy(asked = q, searching = false)
+            if (q.text.isEmpty() && q.similarTo == null) return Shown(key, answer = answer, quietNoMatch = quietNoMatch)
+            // The same words under other filters: core's phase can't tell the old answer from the new one, so it goes.
+            val refiltered = phase !is SearchPhase.Idle && phaseFor != key && !phase.isStale(q)
+            return if (refiltered) {
+                copy(
+                    asked = key,
+                    searching = false,
+                    phase = SearchPhase.Searching(q),
+                    phaseFor = key,
+                )
+            } else {
+                copy(asked = key, searching = false)
+            }
         }
-        if (q != asked) return this
-        return when (step) {
+        if (key != asked) return this
+        val next = when (step) {
             is Step.Started -> copy(searching = true)
 
             is Step.Waiting -> copy(searching = false)
@@ -214,12 +299,13 @@ private data class Shown(
                 step.result,
             ).copy(searching = false, vectorLane = step.result.vectorLane, more = step.more)
         }
+        return if (next.phase !== phase) next.copy(phaseFor = key) else next
     }
 
     /** An empty names answer leaves the earlier words' answer up: it answers nothing here, so the screen keeps its place. */
     private fun answered(next: SearchPhase, r: SearchEngine.SearchResult): Shown {
         val q = asked
-        if (q == null || next !is SearchPhase.Results || next.isStale(q)) return copy(phase = next)
+        if (q == null || next !is SearchPhase.Results || next.isStale(q.question)) return copy(phase = next)
         val ids = r.hits.mapTo(HashSet()) { it.fileId }
         return copy(phase = next, first = q, answer = if (first == q) answer else answer + 1, extents = extents.filterKeys { it in ids })
     }
@@ -232,17 +318,34 @@ class SearchViewModel(private val retriever: Retriever, private val recentShortc
     private val retries = MutableStateFlow(0)
     private val recent = MutableStateFlow(emptyList<String>())
     private val error = MutableStateFlow<String?>(null)
+    private val notice = MutableStateFlow<String?>(null)
+
+    /** The local clock the Date chip counts back from; replaced in tests. */
+    internal var now: () -> ZonedDateTime = { ZonedDateTime.now() }
+
+    private val saved: StateFlow<List<String>> = retriever.savedSearches()
+        .catch { Log.e("Retriever", "SearchViewModel", it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val namedPeople: StateFlow<List<Person>> = retriever.people()
+        .map { people -> people.filter { !it.name.isNullOrBlank() }.sortedByDescending { it.photos }.take(NAMED_PEOPLE) }
+        .catch { Log.e("Retriever", "SearchViewModel", it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** "Show more" for a question: its bigger limit. Another question asks the first page again. */
-    private val more = MutableStateFlow<Pair<Question, Int>?>(null)
+    private val more = MutableStateFlow<Pair<SearchQuestion, Int>?>(null)
     private var typing: Job? = null
     private var scrolling = false
     private var started = false
 
-    /** Once per ViewModel: a retained screen keeps its edits; after process death its route restores the original search. */
-    fun start(route: SearchRoute) {
+    /**
+     * Once per ViewModel: a retained screen keeps its edits; after process death its route restores the original search.
+     * [folder] keeps it to that folder from the first search on.
+     */
+    fun start(route: SearchRoute, folder: String? = null) {
         if (started) return
         started = true
+        if (folder != null) setFolder(folder)
         when {
             route.photo != null -> searchPhoto(route.photo)
 
@@ -262,11 +365,21 @@ class SearchViewModel(private val retriever: Retriever, private val recentShortc
 
     /** File names alone, in memory, first once typing paused; a search by photo has none. */
     private val names: Flow<Step> = asks.mapLatest { a ->
-        val q = a.question
+        val key = a.question
+        val q = key.question
         if (a.blank || a.photo != null) return@mapLatest null
+        val (from, to) = dates(key)
         // The quick answer failing is no news: the full one is on its way.
-        logged { retriever.searchNames(q.text, q.kind?.let(::setOf), SearchTiming.LIMIT, q.starredOnly, q.literal, q.scope) }?.let { Step.Names(q, it) }
+        logged {
+            retriever.searchNames(
+                q.text, q.kind?.let(::setOf), SearchTiming.LIMIT, q.starredOnly, q.literal, q.scope,
+                folder = key.folder, from = from, to = to, personIds = key.personId?.let(::setOf), sort = key.sort,
+            )
+        }?.let { Step.Names(key, it) }
     }.filterNotNull()
+
+    /** The Date chip's span for [key], counted now: (null, null) for any time. */
+    private fun dates(key: SearchQuestion): Pair<Long?, Long?> = key.datePreset?.range(now()) ?: (null to null)
 
     /** The full search once typing paused, asked again on Retry, when files change and when files read may fill an empty answer. */
     private val full: Flow<Step> = combine(asks, retries, retriever.fileRevision) { a, _, _ -> a }.flatMapLatest(::fullSearch)
@@ -295,7 +408,9 @@ class SearchViewModel(private val retriever: Retriever, private val recentShortc
         )
     }
 
-    val ui: StateFlow<SearchUi> = combine(input, shown, recent, error, library) { i, s, recent, error, lib ->
+    private val side = combine(recent, error, notice, saved, namedPeople, ::Side)
+
+    val ui: StateFlow<SearchUi> = combine(input, shown, side, library) { i, s, side, lib ->
         lib.copy(
             query = i.query,
             chip = i.chip,
@@ -310,8 +425,16 @@ class SearchViewModel(private val retriever: Retriever, private val recentShortc
             vectorLane = s.vectorLane,
             quietNoMatch = s.quietNoMatch,
             more = s.more,
-            recent = recent,
-            error = error,
+            folder = i.folder,
+            datePreset = i.datePreset,
+            personId = i.personId,
+            personName = i.personName,
+            sort = i.sort,
+            recent = side.recent,
+            error = side.error,
+            notice = side.notice,
+            savedSearches = side.saved,
+            namedPeople = side.people,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, SearchUi(textOnly = retriever.textOnly))
 
@@ -348,11 +471,12 @@ class SearchViewModel(private val retriever: Retriever, private val recentShortc
      */
     private fun fullSearch(a: Ask): Flow<Step> = flow {
         if (a.blank) return@flow
-        val q = a.question
+        val key = a.question
+        val q = key.question
         val kinds = q.kind?.let(::setOf)
         var askedAgain = 0
         while (true) {
-            emit(Step.Started(q))
+            emit(Step.Started(key))
             val r = logged {
                 if (a.photo != null) {
                     // A search by photo has no weak tail.
@@ -360,22 +484,26 @@ class SearchViewModel(private val retriever: Retriever, private val recentShortc
                         it.copy(strongCount = it.hits.size)
                     }
                 } else {
-                    retriever.search(q.text, kinds, a.limit, q.starredOnly, q.literal, q.scope)
+                    val (from, to) = dates(key)
+                    retriever.search(
+                        q.text, kinds, a.limit, q.starredOnly, q.literal, q.scope,
+                        folder = key.folder, from = from, to = to, personIds = key.personId?.let(::setOf), sort = key.sort,
+                    )
                 }
             }
             if (r == null) {
-                emit(Step.Failed(q))
+                emit(Step.Failed(key))
                 return@flow
             }
             if (r.hits.isEmpty() && a.photo == null && midWord(input.value.query)) {
-                emit(Step.Waiting(q))
+                emit(Step.Waiting(key))
                 delay(SearchTiming.TYPING_MS.milliseconds)
             }
             val noModelComing = retriever.textOnly || retriever.modelMissing.value || retriever.setUp.value != true
             val again = !r.vectorLane && !noModelComing && askedAgain < SearchTiming.WORDS_ONLY_RETRIES
-            emit(Step.Full(q, r, again, r.hits.size >= a.limit))
+            emit(Step.Full(key, r, again, r.hits.size >= a.limit))
             // After the rows are up; the read notes join them a moment later.
-            logged { retriever.readExtents(r.hits.map { it.fileId }) }?.let { emit(Step.Read(q, it)) }
+            logged { retriever.readExtents(r.hits.map { it.fileId }) }?.let { emit(Step.Read(key, it)) }
             if (!again) return@flow
             askedAgain++
             delay(SearchTiming.WORDS_ONLY_WAIT_MS.milliseconds)
@@ -397,8 +525,14 @@ class SearchViewModel(private val retriever: Retriever, private val recentShortc
         val before = input.value.query
         input.update {
             when {
-                q.isBlank() -> if (it.query.isNotBlank()) it.copy(query = q, chip = null, onlyStarred = false, literal = false) else it.copy(query = q)
+                q.isBlank() -> if (it.query.isNotBlank()) {
+                    it.copy(query = q, chip = null, onlyStarred = false, literal = false, datePreset = null, personId = null, personName = null)
+                } else {
+                    it.copy(query = q)
+                }
+
                 q.trim() == it.query.trim() -> it.copy(query = q, photo = null)
+
                 else -> it.copy(query = q, photo = null, literal = false)
             }
         }
@@ -422,6 +556,31 @@ class SearchViewModel(private val retriever: Retriever, private val recentShortc
     fun setChip(kind: Kind?) = input.update { it.copy(chip = kind) }
 
     fun setOnlyStarred(on: Boolean) = input.update { it.copy(onlyStarred = on) }
+
+    /** Keeps the search to [folder] and the folders under it; null widens it to every file again. */
+    fun setFolder(folder: String?) = input.update { it.copy(folder = folder) }
+
+    fun setDatePreset(preset: DatePreset?) = input.update { it.copy(datePreset = preset) }
+
+    /** Keeps the photos showing [person]; null shows everyone again. */
+    fun setPerson(person: Person?) = input.update { it.copy(personId = person?.id, personName = person?.name) }
+
+    fun setSort(sort: SearchSort) = input.update { it.copy(sort = sort) }
+
+    /** The bookmark on the field: saves the words searched, or removes them when already saved, and says which. */
+    fun toggleSavedSearch() {
+        val q = input.value.query.trim()
+        if (q.isEmpty()) return
+        val wasSaved = q in saved.value
+        attempt {
+            if (wasSaved) retriever.removeSavedSearch(q) else retriever.saveSearch(q)
+            notice.value = if (wasSaved) Words.strings.searchRemoved else Words.strings.searchSaved
+        }
+    }
+
+    fun noticeShown() {
+        notice.value = null
+    }
 
     /** The X on the understood filters: search the words as typed. */
     fun searchWordsAsTyped() = input.update { it.copy(literal = true) }

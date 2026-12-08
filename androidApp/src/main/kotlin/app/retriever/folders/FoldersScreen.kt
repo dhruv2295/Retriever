@@ -1,20 +1,27 @@
 package app.retriever.folders
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -35,10 +42,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.retriever.R
 import app.retriever.core.FolderNode
+import app.retriever.core.FolderSort
 import app.retriever.core.Words
 import app.retriever.core.motion.MascotMood
 import app.retriever.files.folderRoute
 import app.retriever.nav.Route
+import app.retriever.ui.Format
 import app.retriever.ui.components.ConfirmDialog
 import app.retriever.ui.components.EmptyState
 import app.retriever.ui.components.contentPaddingFor
@@ -46,12 +55,12 @@ import app.retriever.ui.components.onRightClick
 import app.retriever.ui.components.readingWidth
 import org.koin.androidx.compose.koinViewModel
 
-/** [onSearch] null hides the bar's Search, when the navigation rail has it. */
+/** [onBack] null: a top-level place (the navigation rail's), with no Back arrow. [onSearch] null hides the bar's Search, when the navigation rail has it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FoldersScreen(
     onNavigate: (Route) -> Unit,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onSearch: (() -> Unit)? = null,
     vm: FoldersViewModel = koinViewModel(),
@@ -66,6 +75,12 @@ fun FoldersScreen(
             vm.errorShown()
         }
     }
+    LaunchedEffect(ui.notice) {
+        ui.notice?.let {
+            snackbar.showSnackbar(it)
+            vm.noticeShown()
+        }
+    }
 
     Scaffold(
         modifier = modifier,
@@ -73,8 +88,10 @@ fun FoldersScreen(
             TopAppBar(
                 title = { Text(Words.strings.folders) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = Words.strings.back)
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = Words.strings.back)
+                        }
                     }
                 },
                 actions = {
@@ -85,36 +102,84 @@ fun FoldersScreen(
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        if (folders.isEmpty() && loading) {
-            LinearProgressIndicator(Modifier.padding(padding).fillMaxWidth().padding(horizontal = 16.dp))
-        } else if (folders.isEmpty()) {
-            Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
-                EmptyState(
-                    title = if (loadFailed) Words.strings.foldersDidntLoad else Words.strings.noFoldersYet,
-                    description = if (loadFailed) Words.strings.tryAgainInAMoment else Words.strings.foldersAppearPhone,
-                    icon = R.drawable.ic_folder_open,
-                    mood = if (loadFailed) MascotMood.TROUBLE else MascotMood.NO_MATCH,
-                )
-            }
-        } else {
-            LazyColumn(contentPadding = contentPaddingFor(padding), modifier = Modifier.fillMaxSize()) {
-                items(folders, key = { it.path }) { node ->
-                    FolderRow(node, onOpen = { onNavigate(folderRoute(node.path)) }, onExclude = { vm.exclude(node.path) })
+        Column(Modifier.padding(top = padding.calculateTopPadding())) {
+            if (folders.isNotEmpty()) FolderSortChips(ui.sort, vm::setSort, Modifier.readingWidth())
+            if (folders.isEmpty() && loading) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+            } else if (folders.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    EmptyState(
+                        title = if (loadFailed) Words.strings.foldersDidntLoad else Words.strings.noFoldersYet,
+                        description = if (loadFailed) Words.strings.tryAgainInAMoment else Words.strings.foldersAppearPhone,
+                        icon = R.drawable.ic_folder_open,
+                        mood = if (loadFailed) MascotMood.TROUBLE else MascotMood.NO_MATCH,
+                    )
+                }
+            } else {
+                LazyColumn(contentPadding = contentPaddingFor(padding, includeTop = false), modifier = Modifier.fillMaxSize()) {
+                    items(folders, key = { it.path }) { node ->
+                        FolderRow(
+                            node,
+                            onOpen = { onNavigate(folderRoute(node.path)) },
+                            onExclude = { vm.exclude(node.path) },
+                            onPrioritize = { vm.prioritize(node.path) },
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-/** A folder's name as a row shows it: a joined chain reads "media/com.whatsapp"; files at the root, "Top level". */
-private val FolderNode.label: String get() = name.ifEmpty { Words.strings.topLevel }
+/** How the folders are ordered, one chip each, in a row that scrolls on a narrow window. */
+@Composable
+internal fun FolderSortChips(sort: FolderSort, onSort: (FolderSort) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SORT_ORDER.forEach { option ->
+            FilterChip(selected = sort == option, onClick = { onSort(option) }, label = { Text(option.label()) })
+        }
+    }
+}
+
+private val SORT_ORDER = listOf(FolderSort.SMART, FolderSort.RECENT, FolderSort.LARGEST, FolderSort.MOST_FILES, FolderSort.NAME)
+
+private fun FolderSort.label(): String = when (this) {
+    FolderSort.SMART -> Words.strings.sortSmart
+    FolderSort.RECENT -> Words.strings.sortRecent
+    FolderSort.LARGEST -> Words.strings.sortLargest
+    FolderSort.MOST_FILES -> Words.strings.sortMostFiles
+    FolderSort.NAME -> Words.strings.sortName
+}
 
 /**
- * A folder in the tree: Folders' rows, and a folder's subfolders in Browse. Its menu stops searching it, after asking;
- * [onExclude] null offers no menu.
+ * A folder's name as a row shows it: a joined chain reads "media/com.whatsapp"; an app's media, the app's own name, as
+ * core sets it; files at the root, "Top level".
+ */
+internal val FolderNode.label: String get() = name.ifEmpty { Words.strings.topLevel }
+
+/** "3 folders · 120 files · 1.2 GB · 12 Oct 2026": what is under it, and when it last changed. */
+internal fun folderSupporting(node: FolderNode): String {
+    val summary = Words.strings.folderSummary(node.subfolderCount, node.files, if (node.bytes > 0) Format.bytes(node.bytes) else "")
+    return if (node.latestModified > 0) summary + SEPARATOR + Format.date(node.latestModified) else summary
+}
+
+private const val SEPARATOR = " · "
+
+/**
+ * A folder in the tree: Folders' rows, and a folder's subfolders in Browse. Its menu offers "Process this folder first"
+ * ([onPrioritize]) and stops searching it, after asking ([onExclude]); with neither, there is no menu.
  */
 @Composable
-internal fun FolderRow(node: FolderNode, onOpen: () -> Unit, onExclude: (() -> Unit)? = null) {
+internal fun FolderRow(
+    node: FolderNode,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+    onExclude: (() -> Unit)? = null,
+    onPrioritize: (() -> Unit)? = null,
+) {
     var showMenu by remember { mutableStateOf(false) }
     var confirming by rememberSaveable { mutableStateOf(false) }
     val name = node.label
@@ -131,35 +196,65 @@ internal fun FolderRow(node: FolderNode, onOpen: () -> Unit, onExclude: (() -> U
         )
     }
 
-    val menu = onExclude?.let { { showMenu = true } }
+    val menu = if (onExclude != null || onPrioritize != null) ({ showMenu = true }) else null
 
     ListItem(
         headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
-        supportingContent = { Text(Words.strings.files(node.files), maxLines = 1) },
-        leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
-        trailingContent = onExclude?.let {
+        supportingContent = {
+            Column {
+                Text(folderSupporting(node), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                node.subtitlePath?.let {
+                    Text(
+                        it,
+                        maxLines = 1,
+                        overflow = TextOverflow.MiddleEllipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    )
+                }
+            }
+        },
+        leadingContent = {
+            Icon(
+                painterResource(R.drawable.ic_folder),
+                contentDescription = null,
+                tint = if (node.isMediaHeavy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        trailingContent = menu?.let {
             {
                 Box {
-                    IconButton(onClick = { showMenu = true }) {
+                    IconButton(onClick = it) {
                         Icon(painterResource(R.drawable.ic_more_vert), contentDescription = Words.strings.moreOptionsFor(name))
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text(EXCLUDE_LABEL) },
-                            onClick = {
-                                showMenu = false
-                                confirming = true
-                            },
-                        )
+                        onPrioritize?.let { prioritize ->
+                            DropdownMenuItem(
+                                text = { Text(Words.strings.processFolderFirst) },
+                                onClick = {
+                                    showMenu = false
+                                    prioritize()
+                                },
+                            )
+                        }
+                        if (onExclude != null) {
+                            DropdownMenuItem(
+                                text = { Text(EXCLUDE_LABEL) },
+                                onClick = {
+                                    showMenu = false
+                                    confirming = true
+                                },
+                            )
+                        }
                     }
                 }
             }
         },
-        modifier = Modifier
+        modifier = modifier
             .readingWidth()
             .heightIn(min = 56.dp)
             .onRightClick { menu?.invoke() }
-            .combinedClickable(onLongClickLabel = menu?.let { EXCLUDE_LABEL }, onLongClick = menu, onClick = onOpen),
+            .combinedClickable(onLongClickLabel = menu?.let { Words.strings.moreOptions }, onLongClick = menu, onClick = onOpen),
     )
 }
 

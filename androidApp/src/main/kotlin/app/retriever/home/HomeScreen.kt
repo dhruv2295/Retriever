@@ -97,6 +97,7 @@ import app.retriever.model.actions
 import app.retriever.model.description
 import app.retriever.model.downloadState
 import app.retriever.motion.Mascot
+import app.retriever.nav.FoldersRoute
 import app.retriever.nav.Route
 import app.retriever.nav.SetupRoute
 import app.retriever.nav.StatusRoute
@@ -112,7 +113,7 @@ import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
 // Home: where you start looking for something, with one calm line on how well Retriever knows the phone so far.
-// Order: title, status line, the search-by-meaning download, Starred, Recently added, People (or its offer), On this day, Browse,
+// Order: title, status line, the search-by-meaning download, Starred, Saved searches, Recently added, People (or its offer), On this day, Browse,
 // then Free up space.
 // Colour tokens only.
 
@@ -135,6 +136,8 @@ class HomeActions(
     val dismissIntro: () -> Unit = {},
     val dismissStageNote: () -> Unit = {},
     val notify: (() -> Unit)? = null,
+    /** A saved search's X on Home, with Undo. */
+    val removeSavedSearch: (String) -> Unit = {},
 )
 
 @Composable
@@ -183,6 +186,17 @@ fun HomeScreen(
                 }
             },
             answerSamePerson = vm::answerSamePerson,
+            removeSavedSearch = { phrase ->
+                vm.removeSavedSearch(phrase)
+                scope.launch {
+                    snackbar.currentSnackbarData?.dismiss()
+                    if (snackbar.showSnackbar(Words.strings.searchRemoved, Words.strings.undo, duration = SnackbarDuration.Short) ==
+                        SnackbarResult.ActionPerformed
+                    ) {
+                        vm.restoreSavedSearch(phrase)
+                    }
+                }
+            },
             turnOnPeople = vm::turnOnPeople,
             turnOnNotifications = requestNotifications,
             dismissNotificationsOffer = vm::dismissNotificationsOffer,
@@ -365,6 +379,10 @@ internal fun HomeBody(
             val hasAccess = ui.hasAccess
             item(key = "starred", span = FullLine, contentType = "starred") { StarredSection(hasAccess, facts, actions) }
         }
+        if (ui.savedSearches.isNotEmpty()) {
+            val saved = ui.savedSearches
+            item(key = "saved", span = FullLine, contentType = "saved") { SavedSearchesSection(saved, actions.onNavigate, home.removeSavedSearch) }
+        }
         // Pictures need the files themselves: without access they would only fail to load.
         if (ui.hasAccess && facts.recentlyAdded.isNotEmpty()) {
             item(key = "recent", span = FullLine, contentType = "recent") { RecentlyAddedSection(facts.recentlyAdded, actions) }
@@ -381,10 +399,11 @@ internal fun HomeBody(
         if (ui.hasAccess && ui.showOnThisDay && day != null && ui.memories.isNotEmpty()) {
             item(key = "day", span = FullLine, contentType = "day") { OnThisDaySection(day, ui.memories, actions.onNavigate, home.hideOnThisDay) }
         }
-        // Kinds the navigation rail shows aren't repeated here.
+        // Kinds the navigation rail shows aren't repeated here, nor Folders when the rail has it.
         val browse = facts.browse.filter { it.route() !in rail }
-        if (browse.isNotEmpty() || facts.folders > 0) {
-            item(key = "browse", span = FullLine, contentType = "browse") { BrowseSection(browse, facts.folders, actions.onNavigate) }
+        val folders = if (FoldersRoute in rail) 0L else facts.folders
+        if (browse.isNotEmpty() || folders > 0) {
+            item(key = "browse", span = FullLine, contentType = "browse") { BrowseSection(browse, folders, actions.onNavigate) }
         }
         if (facts.largeCount > 0 || facts.possibleCopies > 0) {
             item(key = "free", span = FullLine, contentType = "free") { FreeUpSpaceSection(facts, actions.onNavigate) }

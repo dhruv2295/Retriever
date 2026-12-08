@@ -15,7 +15,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * One search. [from] (inclusive) and [to] (exclusive) are epoch ms, matched against a file's capture time (taken, else
  * modified); [fileIds] keeps only those files, e.g. the starred ones. Null: no such filter. [onlyStarred] says
  * [fileIds] are the starred files, so the keyword lane can filter by them in SQL before its cut. [contentIds] narrows
- * only the words and meaning lanes (the sample), so names still cover every file [fileIds] allows.
+ * only the words and meaning lanes (the sample), so names still cover every file [fileIds] allows. [sort] orders what
+ * was found; the strong results stay ahead of the weak ones either way.
  */
 data class SearchRequest(
     val text: String,
@@ -27,7 +28,11 @@ data class SearchRequest(
     val mode: SearchEngine.Mode = SearchEngine.Mode.MERGED,
     val onlyStarred: Boolean = false,
     val contentIds: Set<Long>? = null,
+    val sort: SearchSort = SearchSort.RELEVANCE,
 )
+
+/** [NEWEST]: by capture time (taken, else modified), newest first. */
+enum class SearchSort { RELEVANCE, NEWEST }
 
 /** Whether sorted [a] holds [x]; common Kotlin has no binarySearch on primitive arrays. */
 private fun sortedHas(a: LongArray, x: Long): Boolean {
@@ -166,7 +171,7 @@ class SearchEngine(
         val lanes = listOfNotNull(qv?.let { meaningLane(it, f) }) + wordLanes
         ensureActive()
         val (hits, strong) = toHits(lanes, f, req.limit, folded(q))
-        SearchResult(hits, qv != null, strong)
+        SearchResult(sorted(hits, strong, req.sort), qv != null, strong)
     }
 
     /** Phase one of a search, as the user types: the name lanes alone, no model. */
@@ -175,7 +180,16 @@ class SearchEngine(
         if (q.isEmpty()) return SearchResult(emptyList(), false)
         val f = Filter(req)
         val (hits, strong) = toHits(nameLanes(q, f), f, req.limit, folded(q))
-        return SearchResult(hits, false, strong)
+        return SearchResult(sorted(hits, strong, req.sort), false, strong)
+    }
+
+    /**
+     * [q]'s vector from the open model, as a search would embed it; null without a model whose vectors are the index's,
+     * or when the embed failed. For comparing a query with one file's own vectors (a video's moments).
+     */
+    suspend fun queryVector(q: String): Vector? {
+        val embedder = embedder.takeIf { store.signature() == it.signature } ?: return null
+        return q.trim().takeIf { it.isNotEmpty() }?.let { embedQuery(embedder, it) }
     }
 
     /**
@@ -620,6 +634,16 @@ class SearchEngine(
     }
 
     internal companion object {
+        /** [hits] in [sort]'s order; the first [strong] stay ahead of the rest. */
+        fun sorted(hits: List<Hit>, strong: Int, sort: SearchSort): List<Hit> = when (sort) {
+            SearchSort.RELEVANCE -> hits
+
+            SearchSort.NEWEST -> {
+                val newest = compareByDescending<Hit> { it.file.takenAt ?: it.file.modifiedAt }
+                hits.take(strong).sortedWith(newest) + hits.drop(strong).sortedWith(newest)
+            }
+        }
+
         /** Rows each lane hands to fusion; RetrievalEval cuts its lanes the same way. */
         const val CANDIDATES = 100
 

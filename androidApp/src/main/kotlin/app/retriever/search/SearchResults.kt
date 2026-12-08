@@ -22,6 +22,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,8 +43,11 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
@@ -84,9 +88,11 @@ import app.retriever.access.Access
 import app.retriever.access.openAllFilesSettings
 import app.retriever.core.DeviceWords
 import app.retriever.core.Kind
+import app.retriever.core.Person
 import app.retriever.core.ReadExtent
 import app.retriever.core.SearchEngine
 import app.retriever.core.SearchPhase
+import app.retriever.core.SearchSort
 import app.retriever.core.SearchTiming
 import app.retriever.core.SourceFile
 import app.retriever.core.Words
@@ -95,6 +101,7 @@ import app.retriever.core.motion.MascotMood
 import app.retriever.core.showsEmpty
 import app.retriever.files.Selection
 import app.retriever.files.folderRoute
+import app.retriever.files.friendlyFolder
 import app.retriever.files.picked
 import app.retriever.home.HomeUi
 import app.retriever.motion.Mascot
@@ -135,6 +142,17 @@ internal fun Results(ui: SearchUi, home: HomeUi, actions: SearchActions, star: (
             modifier = start,
         )
     }
+    // A search by photo looks in every folder, so it shows no folder chip.
+    ui.folder?.takeIf { ui.similar == null }?.let { folder ->
+        InputChip(
+            selected = true,
+            onClick = { actions.onFolder(null) },
+            label = { Text(Words.strings.inFolderChip(friendlyFolder(folder)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null, Modifier.size(18.dp)) },
+            trailingIcon = { Icon(painterResource(R.drawable.ic_close), contentDescription = Words.strings.clearFilter, Modifier.size(18.dp)) },
+            modifier = start,
+        )
+    }
     val question = ui.question
     val phase = ui.phase
     val results = phase as? SearchPhase.Results
@@ -152,6 +170,11 @@ internal fun Results(ui: SearchUi, home: HomeUi, actions: SearchActions, star: (
     val scope = ui.scope
     // On the first run a few dozen files have no use for kind chips.
     if (scope == null && (kinds.isNotEmpty() || canStar)) KindChips(kinds, ui.chip, ui.onlyStarred, wordKinds, canStar, actions)
+    if (scope == null && ui.similar == null) {
+        // Newest first only means something over results, or to switch back from it.
+        val sortable = shown?.hits.orEmpty().isNotEmpty() || ui.sort != SearchSort.RELEVANCE
+        FilterRow(ui.datePreset, ui.personId, ui.personName, ui.namedPeople, ui.sort, sortable, actions)
+    }
     if (scope != null) {
         val finished = ui.unread == 0 && ui.samplePlanned > 0
         Text(
@@ -213,7 +236,9 @@ internal fun Results(ui: SearchUi, home: HomeUi, actions: SearchActions, star: (
     val searchAll = {
         actions.onChip(null)
         actions.onStarredOnly(false)
+        clearFilters(actions)
     }
+    val filtered = ui.folder != null || ui.datePreset != null || ui.personId != null
     // "Nothing found" only once the whole search for these very words and filters has answered. It then stays, dimmed
     // like old hits, while newer words are searched, so typing never blinks it away and back.
     val empty = phase.showsEmpty(question) || (stale && results?.complete == true && hits.isEmpty())
@@ -240,6 +265,16 @@ internal fun Results(ui: SearchUi, home: HomeUi, actions: SearchActions, star: (
                 if (ui.similar != null) Words.strings.nothingLikePhotoThere else Words.strings.nothingForThere(asked),
                 R.drawable.ic_search_off,
                 action = Words.strings.searchAllFiles to searchAll,
+                mood = mood,
+            )
+        }
+
+        empty && filtered && ui.similar == null -> Message(dim) {
+            EmptyState(
+                Words.NO_MATCHES,
+                Words.strings.nothingForThere(asked),
+                R.drawable.ic_search_off,
+                action = Words.strings.searchAllFiles to { clearFilters(actions) },
                 mood = mood,
             )
         }
@@ -426,6 +461,99 @@ private fun KindChips(kinds: List<Kind>, chip: Kind?, onlyStarred: Boolean, word
         items(kinds, key = { it.name }) { k ->
             KindChip(Words.kindLabelPlural(k), chip == k || k in wordKinds) { actions.onChip(if (chip == k) null else k) }
         }
+    }
+}
+
+private fun clearFilters(actions: SearchActions) {
+    actions.onFolder(null)
+    actions.onDatePreset(null)
+    actions.onPerson(null)
+}
+
+internal fun DatePreset?.label(): String = when (this) {
+    null -> Words.strings.anyTime
+    DatePreset.LAST_7_DAYS -> Words.strings.last7Days
+    DatePreset.LAST_30_DAYS -> Words.strings.last30Days
+    DatePreset.THIS_YEAR -> Words.strings.thisYear
+}
+
+/**
+ * Date, People (with someone named to pick) and the order, under the kind chips. [personId] is the person picked;
+ * [sortable] shows the order chip.
+ */
+@Composable
+private fun FilterRow(
+    preset: DatePreset?,
+    personId: Long?,
+    personName: String?,
+    people: List<Person>,
+    sort: SearchSort,
+    sortable: Boolean,
+    actions: SearchActions,
+) {
+    Row(
+        Modifier.readingWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        MenuChip(preset?.label() ?: Words.strings.filterDate, preset != null) { close ->
+            (listOf(null) + DatePreset.entries).forEach { p ->
+                DropdownMenuItem(
+                    text = { Text(p.label()) },
+                    onClick = {
+                        close()
+                        actions.onDatePreset(p)
+                    },
+                    trailingIcon = if (p == preset) ({ Icon(painterResource(R.drawable.ic_check), contentDescription = null) }) else null,
+                )
+            }
+        }
+        if (people.isNotEmpty()) {
+            MenuChip(personName?.takeIf { personId != null } ?: Words.strings.people, personId != null) { close ->
+                DropdownMenuItem(
+                    text = { Text(Words.strings.clearFilter) },
+                    onClick = {
+                        close()
+                        actions.onPerson(null)
+                    },
+                )
+                people.forEach { person ->
+                    DropdownMenuItem(
+                        text = { Text(person.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        onClick = {
+                            close()
+                            actions.onPerson(person)
+                        },
+                        trailingIcon = if (person.id == personId) ({ Icon(painterResource(R.drawable.ic_check), contentDescription = null) }) else null,
+                    )
+                }
+            }
+        }
+        if (sortable) {
+            val newest = sort == SearchSort.NEWEST
+            KindChip(if (newest) Words.strings.sortNewest else Words.strings.sortRelevance, newest) {
+                actions.onSort(if (newest) SearchSort.RELEVANCE else SearchSort.NEWEST)
+            }
+        }
+    }
+}
+
+/** A filter chip that opens [menu] under it; [menu] is given the way to close it. */
+@Composable
+private fun MenuChip(label: String, selected: Boolean, menu: @Composable (close: () -> Unit) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = selected,
+            onClick = { open = true },
+            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = if (selected) {
+                { Icon(painterResource(R.drawable.ic_check), contentDescription = null, Modifier.size(18.dp)) }
+            } else {
+                null
+            },
+            trailingIcon = { Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, Modifier.size(18.dp)) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) { menu { open = false } }
     }
 }
 

@@ -182,6 +182,8 @@ class Retriever(
     private val fewWaitingLimit: Int = ReadingPolicy.FEW_WAITING,
     /** People's face finder; null where the platform has none, and People stays off. */
     private val faceReader: FaceReader? = null,
+    /** An installed app's own name for its package ("com.whatsapp" → "WhatsApp"), naming its media folder; null when unknown. */
+    private val appLabel: (String) -> String? = { null },
 ) {
     private val variant = ModelBuilds.variantFor(probe)
 
@@ -1055,6 +1057,7 @@ class Retriever(
                     store, extractor, e, monitor, settings, ::onFile, awaitUi = ::awaitUi,
                     onCurrent = ::onCurrent, configurationChanged = changedConfiguration, policyStop = policyStop,
                     readAheadDepth = { IndexEngine.readAheadDepth(it, uiVisible, monitor.lowMemory(), idle) }, readAheadContext = dispatchers.readAhead,
+                    queueVersion = { queueVersion.value },
                 )
             } else {
                 val rank = ids.withIndex().associate { it.value to it.index }
@@ -1500,6 +1503,30 @@ class Retriever(
     ): SearchEngine.SearchResult = searchWith { s -> parsedSearch(q, kinds, limit, onlyStarred, literal, relax = true, scope) { s.search(it) } }
 
     /**
+     * [search] narrowed by the UI's own filters, which are never relaxed: [folder] keeps the files in it and below it,
+     * [personIds] the photos showing every one of those people, and [from] (inclusive) and [to] (exclusive), epoch ms of
+     * capture time, replace a date the query names. [sort] orders the results. [folder] has no default, so a call
+     * without it still means the overload above (Swift's too).
+     */
+    @Throws(Throwable::class)
+    suspend fun search(
+        q: String,
+        kinds: Set<Kind>? = null,
+        limit: Int = 20,
+        onlyStarred: Boolean = false,
+        literal: Boolean = false,
+        scope: List<Long>? = null,
+        folder: String?,
+        from: Long? = null,
+        to: Long? = null,
+        personIds: Set<Long>? = null,
+        sort: SearchSort = SearchSort.RELEVANCE,
+    ): SearchEngine.SearchResult {
+        val filters = UiFilters(folder, from, to, personIds, sort)
+        return searchWith { s -> parsedSearch(q, kinds, limit, onlyStarred, literal, relax = true, scope, filters) { s.search(it) } }
+    }
+
+    /**
      * Phase one, as the user types: names only, from memory once [warmSearch] built the name index; no model. Never
      * relaxed: names alone finding nothing under a filter says nothing about what the full search will find. Names cover
      * the whole library, so [scope] changes nothing here; it is taken so both phases are called alike.
@@ -1514,6 +1541,49 @@ class Retriever(
         scope: List<Long>? = null,
     ): SearchEngine.SearchResult = io { parsedSearch(q, kinds, limit, onlyStarred, literal, relax = false, scope) { newEngine(NoModel).names(it) } }
 
+    /** [searchNames] with the UI's filters, as the second [search] takes them, so both phases find the same files. */
+    @Throws(Throwable::class)
+    suspend fun searchNames(
+        q: String,
+        kinds: Set<Kind>? = null,
+        limit: Int = 20,
+        onlyStarred: Boolean = false,
+        literal: Boolean = false,
+        scope: List<Long>? = null,
+        folder: String?,
+        from: Long? = null,
+        to: Long? = null,
+        personIds: Set<Long>? = null,
+        sort: SearchSort = SearchSort.RELEVANCE,
+    ): SearchEngine.SearchResult {
+        val filters = UiFilters(folder, from, to, personIds, sort)
+        return io { parsedSearch(q, kinds, limit, onlyStarred, literal, relax = false, scope, filters) { newEngine(NoModel).names(it) } }
+    }
+
+    /** The filters a search screen sets itself, beside the query; see the [search] that takes them. */
+    private class UiFilters(
+        val folder: String? = null,
+        val from: Long? = null,
+        val to: Long? = null,
+        val personIds: Set<Long>? = null,
+        val sort: SearchSort = SearchSort.RELEVANCE,
+    ) {
+        val dated get() = from != null || to != null
+        val any get() = folder != null || !personIds.isNullOrEmpty() || dated
+    }
+
+    /** The files [filters] and [onlyStarred] allow; null, any. */
+    private fun allowedIds(onlyStarred: Boolean, filters: UiFilters): Set<Long>? {
+        var ids = starredIds(onlyStarred)
+        fun keep(more: Collection<Long>) {
+            val kept = ids
+            ids = if (kept == null) more.toHashSet() else more.filterTo(HashSet()) { it in kept }
+        }
+        filters.folder?.let { keep(store.fileIdsInFolder(it)) }
+        filters.personIds.orEmpty().forEach { keep(store.personFileIds(it)) }
+        return ids
+    }
+
     /**
      * Searches with the filters [q] was understood to ask for. When they leave nothing and [relax], searches once more
      * without them, keeping the UI's kinds and the starred scope, and marks the result relaxed.
@@ -1526,6 +1596,7 @@ class Retriever(
         literal: Boolean,
         relax: Boolean,
         scope: List<Long>?,
+        filters: UiFilters = UiFilters(),
         run: suspend (SearchRequest) -> SearchEngine.SearchResult,
     ): SearchEngine.SearchResult {
         val parsed = if (literal) ParsedQuery(q.trim()) else QueryParser.parse(q, now(), zoneOffsetMs = zoneOffsetMs)
@@ -1533,20 +1604,23 @@ class Retriever(
         val (rest, named) = if (literal || !prefs.value.recognizePeople) parsed.text to emptyList() else namedIn(parsed.text, store.namedPersons())
         val names = named.map { it.second }
         val p = if (named.isEmpty()) parsed else parsed.copy(text = rest, people = names)
-        val starred = starredIds(onlyStarred)
-        val ids = named.fold(starred) { kept, (person, _) -> store.personFileIds(person).filterTo(HashSet()) { kept == null || it in kept } }
+        // The starred scope and the UI's filters stay when the query's own filters are relaxed.
+        val allowed = allowedIds(onlyStarred, filters)
+        val ids = named.fold(allowed) { kept, (person, _) -> store.personFileIds(person).filterTo(HashSet()) { kept == null || it in kept } }
         // Nothing to search, so nothing by meaning is missing.
         if (ids != null && ids.isEmpty() && named.isEmpty()) return SearchEngine.SearchResult(emptyList(), vectorLane = true, parsed = p)
         val parsedKinds = p.kinds.ifEmpty { null }
         val kinds = if (parsedKinds == null) uiKinds else uiKinds?.intersect(parsedKinds) ?: parsedKinds
-        val req = SearchRequest(p.text, kinds, p.from, p.to, ids, limit, onlyStarred = onlyStarred, contentIds = scope?.toSet())
-        val filtered = parsedKinds != null || p.from != null || named.isNotEmpty()
+        val (from, to) = if (filters.dated) filters.from to filters.to else p.from to p.to
+        val req = SearchRequest(p.text, kinds, from, to, ids, limit, onlyStarred = onlyStarred, contentIds = scope?.toSet(), sort = filters.sort)
+        val filtered = parsedKinds != null || (p.from != null && !filters.dated) || named.isNotEmpty()
         val search: suspend (SearchRequest) -> SearchEngine.SearchResult = if (p.text.isBlank()) ::browse else run
-        if (p.text.isBlank() && !filtered) return SearchEngine.SearchResult(emptyList(), vectorLane = true, parsed = p)
+        if (p.text.isBlank() && !filtered && !filters.any) return SearchEngine.SearchResult(emptyList(), vectorLane = true, parsed = p)
         val first = if (ids != null && ids.isEmpty()) SearchEngine.SearchResult(emptyList(), vectorLane = true) else search(req)
         if (first.hits.isNotEmpty() || !filtered || !relax) return first.copy(parsed = p)
-        if (starred != null && starred.isEmpty()) return first.copy(parsed = p)
-        return search(req.copy(kinds = uiKinds, from = null, to = null, fileIds = starred)).copy(parsed = p, relaxed = true)
+        if (allowed != null && allowed.isEmpty()) return first.copy(parsed = p)
+        val relaxed = req.copy(kinds = uiKinds, from = filters.from, to = filters.to, fileIds = allowed)
+        return search(relaxed).copy(parsed = p, relaxed = true)
     }
 
     private fun starredIds(onlyStarred: Boolean): Set<Long>? = if (onlyStarred) store.starredFiles(Int.MAX_VALUE).mapTo(HashSet()) { it.id } else null
@@ -1732,6 +1806,36 @@ class Retriever(
     @Throws(Throwable::class)
     suspend fun clearRecentQueries() = io { store.clearRecentQueries() }
 
+    // --- Saved searches ---
+
+    /** Bumped when a search is saved or removed, so [savedSearches] reads again. */
+    private val savedVersion = MutableStateFlow(0L)
+
+    private val sharedSaved: Flow<List<String>> by lazy { watched(savedVersion, { savedVersion.value }) { store.savedSearches() } }
+
+    /** The searches the person saved, the latest saved first; kept whether or not recent searches are remembered. */
+    fun savedSearches(): Flow<List<String>> = sharedSaved
+
+    /** [savedSearches] once, for platforms that read it on demand. */
+    @Throws(Throwable::class)
+    suspend fun savedSearchesNow(): List<String> = io { store.savedSearches() }
+
+    /** Saves [phrase] (trimmed; blank does nothing), or moves it to the front when already saved. */
+    @Throws(Throwable::class)
+    suspend fun saveSearch(phrase: String) = io {
+        val trimmed = phrase.trim()
+        if (trimmed.isNotEmpty()) {
+            store.saveSearch(trimmed, now())
+            savedVersion.update { it + 1 }
+        }
+    }
+
+    @Throws(Throwable::class)
+    suspend fun removeSavedSearch(phrase: String) = io {
+        store.removeSavedSearch(phrase)
+        savedVersion.update { it + 1 }
+    }
+
     // --- Starred ---
 
     /** Starring a file that isn't in the index does nothing. */
@@ -1852,6 +1956,20 @@ class Retriever(
     @Throws(Throwable::class)
     suspend fun personPhotos(id: Long, limit: Int, offset: Int): List<Store.StoredFile> = io { withExtents(store.personFiles(id, limit, offset)) }
 
+    /**
+     * The people Home shows ([people]) who are in the file at [uri], most photos first, each with their picture; empty while
+     * People is off or for a file nobody known is in.
+     */
+    @Throws(Throwable::class)
+    suspend fun filePeople(uri: String): List<Person> = io {
+        if (!prefs.value.recognizePeople) return@io emptyList()
+        val file = store.fileByUri(uri) ?: return@io emptyList()
+        val inFile = store.peopleInFile(file.id)
+        if (inFile.isEmpty()) return@io emptyList()
+        val shown = store.people().associateBy { it.id }
+        inFile.mapNotNull { (id, _) -> shown[id] }
+    }
+
     /** A blank [name] makes the person unnamed again. */
     @Throws(Throwable::class)
     suspend fun renamePerson(id: Long, name: String) = io {
@@ -1877,6 +1995,64 @@ class Retriever(
     @Throws(Throwable::class)
     suspend fun fileText(fileId: Long): List<ChunkText> = io {
         store.chunkTexts(fileId).mapNotNull { c -> c.text?.let { ChunkText(c.ordinal, c.locator, it) } }
+    }
+
+    /** [fileText] of the file at [uri] as one text, its parts a blank line apart; null when nothing inside was read. */
+    @Throws(Throwable::class)
+    suspend fun fileTextByUri(uri: String): String? = io {
+        val id = store.fileByUri(uri)?.id ?: return@io null
+        store.chunkTexts(id).mapNotNull { c -> c.text?.takeIf { it.isNotBlank() } }.joinToString("\n\n").ifEmpty { null }
+    }
+
+    /**
+     * The pages (from 1, ascending) of the PDF at [uri] whose words hold every word of [query] that a highlight marks, or,
+     * when no page holds them all, any of them; empty when none does or nothing inside was read.
+     */
+    @Throws(Throwable::class)
+    suspend fun pdfMatchPages(uri: String, query: String): List<Int> = io {
+        val id = store.fileByUri(uri)?.id ?: return@io emptyList()
+        val words = matchWords(query)
+        if (words.isEmpty()) return@io emptyList()
+        matching(store.fileChunksForSearch(id), words).mapNotNull { Locator.pageOf(it.locator) }.distinct().sorted()
+    }
+
+    /**
+     * The moments (ms from the start, ascending, at most [MAX_MATCH_MOMENTS]) of the video at [uri] that match [query]: the
+     * ones whose words or labels hold it, as [pdfMatchPages] finds pages, then, with the model open, the frames closest
+     * to it by meaning. Empty for a video with no moments read.
+     */
+    @Throws(Throwable::class)
+    suspend fun videoMatchMoments(uri: String, query: String): List<Long> {
+        val (timed, words) = io {
+            val id = store.fileByUri(uri)?.id ?: return@io null
+            store.fileChunksForSearch(id).filter { Locator.msOf(it.locator) != null } to matchWords(query)
+        } ?: return emptyList()
+        if (timed.isEmpty()) return emptyList()
+        val byWords = if (words.isEmpty()) emptyList() else matching(timed, words)
+        val text = searchText(query)
+        val qv = if (text.isBlank() || noModel()) null else searchWith { it.queryVector(text) }
+        val byMeaning = qv?.let { v ->
+            val scored = timed.mapNotNull { c ->
+                val vector = c.vector?.takeIf { c.visual && it.size == DIMS }
+                val scale = c.scale
+                if (vector == null || scale == null) null else c to dotInt8(vector, 0, v.bytes, v.scale, scale)
+            }.sortedByDescending { it.second }
+            val best = scored.firstOrNull()?.second ?: 0f
+            if (best <= 0f) emptyList() else scored.takeWhile { it.second >= best - MOMENT_MARGIN }.take(MEANING_MOMENTS).map { it.first }
+        }.orEmpty()
+        return (byWords + byMeaning).mapNotNull { Locator.msOf(it.locator) }.distinct().take(MAX_MATCH_MOMENTS).sorted()
+    }
+
+    /** What [q] asks for beyond the filters it names ("invoice" of "invoice pdf last week"); [q] when that is all. */
+    private fun searchText(q: String): String = QueryParser.parse(q, now(), zoneOffsetMs = zoneOffsetMs).text.ifBlank { q }.trim()
+
+    /** The words of [q] to look for inside one file: those a highlight marks ([highlightTerms]), folded as the highlighter compares them. */
+    private fun matchWords(q: String): List<String> = highlightTerms(searchText(q)).map(::foldWord).distinct()
+
+    /** [chunks] whose words or labels hold every one of [words]; when none holds them all, those that hold any. */
+    private fun matching(chunks: List<Store.SearchChunk>, words: List<String>): List<Store.SearchChunk> {
+        fun holds(c: Store.SearchChunk, word: String) = listOfNotNull(c.text, c.labels).any { wordMatchRanges(it, listOf(word)).isNotEmpty() }
+        return chunks.filter { c -> words.all { holds(c, it) } }.ifEmpty { chunks.filter { c -> words.any { holds(c, it) } } }
     }
 
     @Throws(Throwable::class)
@@ -2045,6 +2221,41 @@ class Retriever(
     @Throws(Throwable::class)
     suspend fun requeue(kinds: Set<Kind>) = io { store.requeue(kinds) }
 
+    /** The file explorer's folders directly under [parent] (null: the top), as [folderTree] sets them out and orders them. */
+    @Throws(Throwable::class)
+    suspend fun folderTree(parent: String? = null, sort: FolderSort = FolderSort.SMART): List<FolderNode> =
+        io { app.retriever.core.folderTree(store.folderSummaries(), parent, sort, appLabel = appLabel) }
+
+    /** The path bar's steps to [path], an app's media wrappers joined under its name, as [folderBreadcrumbs] sets them. */
+    @Throws(Throwable::class)
+    suspend fun folderBreadcrumbs(path: String): List<FolderBreadcrumb> = io { app.retriever.core.folderBreadcrumbs(path, store.folderSummaries(), appLabel) }
+
+    /** The kinds of the files directly in [folder]. */
+    @Throws(Throwable::class)
+    suspend fun folderKinds(folder: String): Set<Kind> = io { store.folderKinds(folder) }
+
+    /** Bumped when a file or folder is asked for, so a running batch takes its queue again with them first. */
+    private val queueVersion = MutableStateFlow(0L)
+
+    /** "Read this next": the file at [uri], still to read or given up on, goes to the front of the reading queue. */
+    @Throws(Throwable::class)
+    suspend fun prioritizeFile(uri: String) = io { prioritized(store.prioritizeFile(uri, now())) }
+
+    /** [prioritizeFile] for every file in [folder] and below it. */
+    @Throws(Throwable::class)
+    suspend fun prioritizeFolder(folder: String) = io { prioritized(store.prioritizeFolder(folder, now())) }
+
+    private fun prioritized(files: Long) {
+        if (files == 0L) return
+        queueVersion.update { it + 1 }
+        notifyChanged()
+        _fileRevision.update { it + 1 }
+    }
+
+    /** Photos that look nearly the same, taken close together; see [SimilarPhotosFinder]. */
+    @Throws(Throwable::class)
+    suspend fun findSimilarPhotos(): List<SimilarGroup> = io { SimilarPhotosFinder(store).find() }
+
     private suspend fun <T> io(block: suspend () -> T): T = withContext(dispatchers.io) { block() }
 
     // --- Calibration ---
@@ -2181,6 +2392,11 @@ class Retriever(
 
     internal companion object {
         const val RECENT_FILES = 24
+
+        /** [videoMatchMoments]: the most moments it gives, the most it adds by meaning, and how far below the closest frame those may be. */
+        const val MAX_MATCH_MOMENTS = 12
+        const val MEANING_MOMENTS = 3
+        const val MOMENT_MARGIN = 0.02f
 
         /** A batch waits this long for a reader or People's model downloading; then it rests and looks again. */
         val DOWNLOAD_WAIT = 2.minutes

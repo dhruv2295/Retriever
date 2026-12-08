@@ -4,4 +4,6 @@
     <string name="language">hi</string>
     <string name="shortcut_search_short">खोजें</string>
     <string name="shortcut_search_long">अपनी फ़ाइलें खोजें</string>
+    <string name="widget_search_hint">अपनी फ़ाइलें खोजें…</string>
+    <string name="widget_description">डिवाइस पर अपनी फ़ोटो, स्क्रीनशॉट, दस्तावेज़ और वीडियो खोजें</string>
 </resources>

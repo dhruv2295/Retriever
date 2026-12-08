@@ -219,6 +219,49 @@ struct TileStrip: View {
     }
 }
 
+// MARK: Saved searches
+
+/// Saved searches as chips: a tap runs one, its menu removes it. A Menu with a primary action, as `TileStrip`'s tiles,
+/// so each chip keeps its own long press inside the one List row.
+struct SavedSearchStrip: View {
+    let phrases: [String]
+    let run: (String) -> Void
+    let remove: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 8) {
+                ForEach(phrases, id: \.self) { phrase in
+                    Menu {
+                        Button(Words.shared.strings.removeSavedSearch, systemImage: "bookmark.slash", role: .destructive) { remove(phrase) }
+                    } label: {
+                        Label(phrase, systemImage: "bookmark.fill")
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(.fill.secondary, in: Capsule())
+                            .contentShape(Capsule())
+                    } primaryAction: {
+                        run(phrase)
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .hoverEffect()
+                    .accessibilityActions {
+                        Button(Words.shared.strings.removeSavedSearch) { remove(phrase) }
+                    }
+                }
+            }
+            .padding(.vertical, 8)
+        }
+        .contentMargins(.horizontal, gutter, for: .scrollContent)
+        .scrollIndicators(.hidden)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+    }
+}
+
 /// Each person a face and their name, if they have one; a tap opens their photos.
 struct PeopleStrip: View {
     let people: [Person]

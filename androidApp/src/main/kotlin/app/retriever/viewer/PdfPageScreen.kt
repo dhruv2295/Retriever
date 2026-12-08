@@ -29,21 +29,28 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -52,12 +59,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -74,6 +84,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
@@ -93,9 +105,11 @@ import app.retriever.ui.ScrollingEffect
 import app.retriever.ui.components.EmptyState
 import app.retriever.ui.components.Thumbnails
 import app.retriever.ui.components.contentPaddingFor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -131,6 +145,17 @@ internal fun pdfSubtitle(page: Int, count: Int, matchedPage: Int?): String = Wor
 
 /** The page "Matched here" marks, or null when no search matched (a PDF opened from a list, or found by name). */
 internal fun PdfRoute.matchedIndex(): Int? = if (matched) page - 1 else null
+
+/** The list indices of the matched [pages] (from 1, as the index counts them) that a PDF of [count] pages holds. */
+internal fun pdfMatchIndices(pages: List<Int>, count: Int): List<Int> = pages.map { it - 1 }.filter { it in 0 until count }.distinct().sorted()
+
+/** The page (from 1) typed in Go to page, or null while it isn't one of the [count] pages. */
+internal fun pageInput(text: String, count: Int): Int? = text.trim().toIntOrNull()?.takeIf { it in 1..count }
+
+/** Where a new search opens: its first matched page from the reader's [current] on, else its first. */
+internal fun firstMatchFrom(matches: List<Int>, current: Int): Int? = matches.firstOrNull { it >= current } ?: matches.firstOrNull()
+
+private const val SEARCH_DEBOUNCE_MS = 350L
 
 private sealed interface PdfState {
     data object Loading : PdfState
@@ -191,7 +216,50 @@ fun PdfPageScreen(
         }
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (route.page - 1).coerceAtLeast(0))
-    val terms = remember(route.query) { highlightTerms(route.query) }
+    val scope = rememberCoroutineScope()
+    // The search the pages are marked for: the one the PDF was found by, then whatever is typed in Find in PDF.
+    var activeQuery by rememberSaveable(route.uri) { mutableStateOf(route.query) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable { mutableStateOf(route.query) }
+    // The search the reader was last placed for: the PDF opened at its match already, so only a new one jumps.
+    var placedFor by rememberSaveable(route.uri) { mutableStateOf(route.query) }
+    var goTo by rememberSaveable { mutableStateOf(false) }
+    val terms = remember(activeQuery) { highlightTerms(activeQuery) }
+    val count = (state as? PdfState.Ready)?.count ?: 0
+    // The matched pages of activeQuery as list indices; searched once they are in.
+    var matches by remember(route.uri) { mutableStateOf(emptyList<Int>()) }
+    var searched by remember(route.uri) { mutableStateOf(false) }
+    // The match last stepped to: kept while it is on screen, as the end of the list can't scroll a match to the top.
+    var at by remember(route.uri) { mutableIntStateOf(-1) }
+    val shownAt by remember {
+        derivedStateOf { at.takeIf { a -> listState.layoutInfo.visibleItemsInfo.any { it.index == a } } ?: listState.firstVisibleItemIndex }
+    }
+    LaunchedEffect(draft) {
+        if (draft.trim() == activeQuery.trim()) return@LaunchedEffect
+        delay(SEARCH_DEBOUNCE_MS)
+        activeQuery = draft.trim()
+    }
+    LaunchedEffect(activeQuery, count) {
+        searched = false
+        if (count == 0) return@LaunchedEffect
+        val pages = try {
+            if (activeQuery.isBlank()) emptyList() else retriever.pdfMatchPages(route.uri, activeQuery)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+        matches = pdfMatchIndices(pages, count)
+        at = -1
+        searched = activeQuery.isNotBlank()
+        if (placedFor != activeQuery) {
+            placedFor = activeQuery
+            firstMatchFrom(matches, listState.firstVisibleItemIndex)?.let {
+                at = it
+                listState.scrollToItem(it)
+            }
+        }
+    }
     // Before Android 15 the pages and the indexer's PDF reads share PdfRenderer's process-wide lock.
     ScrollingEffect({ listState.isScrollInProgress }, retriever::setUiBusy)
     val current by remember { derivedStateOf { listState.firstVisibleItemIndex } }
@@ -203,21 +271,46 @@ fun PdfPageScreen(
         modifier = modifier,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            ViewerTopBar(
-                route.title,
-                route.uri,
-                stars,
-                onBack,
-                subtitle = (state as? PdfState.Ready)?.let { pdfSubtitle((zoomed ?: current) + 1, it.count, route.page.takeIf { route.matched }) },
-                navigationIcon = {
-                    if (zoomed != null) {
-                        IconButton(onClick = { zoomed = null }) { Icon(painterResource(R.drawable.ic_close), contentDescription = Words.strings.closePage) }
-                    } else {
-                        IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = Words.strings.back) }
-                    }
-                },
-                pane = pane,
-            )
+            Column {
+                ViewerTopBar(
+                    route.title,
+                    route.uri,
+                    stars,
+                    onBack,
+                    subtitle = (state as? PdfState.Ready)?.let { pdfSubtitle((zoomed ?: current) + 1, it.count, route.page.takeIf { route.matched }) },
+                    onSubtitleClick = { goTo = true }.takeIf { count > 1 && zoomed == null },
+                    subtitleClickLabel = Words.strings.goToPage,
+                    extraActions = {
+                        if (state is PdfState.Ready && zoomed == null) {
+                            IconButton(onClick = {
+                                searching = !searching
+                                if (!searching) draft = activeQuery
+                            }) { Icon(painterResource(R.drawable.ic_search), contentDescription = Words.strings.searchInPdf) }
+                        }
+                    },
+                    navigationIcon = {
+                        if (zoomed != null) {
+                            IconButton(onClick = { zoomed = null }) { Icon(painterResource(R.drawable.ic_close), contentDescription = Words.strings.closePage) }
+                        } else {
+                            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = Words.strings.back) }
+                        }
+                    },
+                    pane = pane,
+                )
+                if (searching && state is PdfState.Ready && zoomed == null) {
+                    FindField(
+                        draft,
+                        onChange = { draft = it },
+                        placeholder = Words.strings.searchInPdf,
+                        onClose = {
+                            searching = false
+                            draft = ""
+                            activeQuery = ""
+                        },
+                        onSearch = { activeQuery = draft.trim() },
+                    )
+                }
+            }
         },
         bottomBar = { ViewerStepBar(route.uri, replace) },
     ) { padding ->
@@ -260,16 +353,35 @@ fun PdfPageScreen(
             // Kept: every page is rendered and sized at this width before it is composed.
             is PdfState.Ready -> BoxWithConstraints(Modifier.fillMaxSize()) {
                 val widthPx = with(LocalDensity.current) { maxWidth.roundToPx() }
+                val bar = searched && (matches.isNotEmpty() || searching)
                 LazyColumn(
                     state = listState,
                     // Under a zoomed page the list is out of TalkBack's reach.
                     modifier = if (zoomed != null) Modifier.clearAndSetSemantics {} else Modifier,
-                    contentPadding = contentPaddingFor(padding, 8.dp),
+                    contentPadding = contentPaddingFor(padding, if (bar) 88.dp else 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(s.count, key = { it }) { i ->
                         PdfPage(s.renderer, i, s.count, s.placeholder, widthPx, terms, matched = i == route.matchedIndex(), onClick = { zoomed = i })
                     }
+                }
+                if (bar && zoomed == null) {
+                    val position = matches.indexOf(shownAt) + 1
+                    MatchPill(
+                        when {
+                            matches.isEmpty() -> Words.strings.noMatches
+                            position > 0 -> Words.strings.matchOf(position, matches.size)
+                            else -> Words.strings.matchCount(matches.size.toLong())
+                        },
+                        canStep = matches.size > 1 || (matches.size == 1 && position == 0),
+                        step = { step ->
+                            stepMatch(matches, shownAt, step)?.let {
+                                at = it
+                                scope.launch { listState.animateScrollToItem(it) }
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = padding.calculateBottomPadding()),
+                    )
                 }
                 zoomed?.let {
                     BackHandler { zoomed = null }
@@ -290,6 +402,40 @@ fun PdfPageScreen(
             }
         }
     }
+
+    if (goTo && count > 1) {
+        GoToPageDialog(count, onDismiss = { goTo = false }) { page ->
+            goTo = false
+            zoomed = null
+            scope.launch { listState.scrollToItem(page - 1) }
+        }
+    }
+}
+
+/** "Go to page": a page number of the [count], and Go once it is one. */
+@Composable
+internal fun GoToPageDialog(count: Int, onDismiss: () -> Unit, onGo: (Int) -> Unit) {
+    var typed by rememberSaveable { mutableStateOf("") }
+    val page = pageInput(typed, count)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(Words.strings.goToPage) },
+        text = {
+            OutlinedTextField(
+                value = typed,
+                onValueChange = { typed = it.filter(Char::isDigit).take(count.toString().length) },
+                modifier = Modifier.focusRequester(focus),
+                placeholder = { Text(Words.strings.pageRangeHint(count)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { page?.let(onGo) }),
+            )
+        },
+        confirmButton = { TextButton(enabled = page != null, onClick = { page?.let(onGo) }) { Text(Words.strings.goAction) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(Words.CANCEL) } },
+    )
 }
 
 @Composable
@@ -370,7 +516,7 @@ private fun PdfPage(
     matched: Boolean,
     onClick: () -> Unit,
 ) {
-    val page: RenderedPage? by produceState<RenderedPage?>(null, index, widthPx) {
+    val page: RenderedPage? by produceState<RenderedPage?>(null, index, widthPx, terms) {
         value = withContext(pdfDispatcher) { runCatching { renderPage(renderer, index, widthPx, terms) }.getOrNull() }
     }
     PdfPageFrame(

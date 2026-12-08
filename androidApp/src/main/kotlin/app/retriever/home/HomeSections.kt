@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +70,7 @@ import app.retriever.nav.BrowseRoute
 import app.retriever.nav.DuplicatesRoute
 import app.retriever.nav.FoldersRoute
 import app.retriever.nav.Route
+import app.retriever.nav.SearchRoute
 import app.retriever.nav.route
 import app.retriever.search.SearchActions
 import app.retriever.ui.Format
@@ -82,7 +85,7 @@ import app.retriever.viewer.Opener
 import java.time.LocalDate
 import java.time.ZoneId
 
-// Home's sections: Starred, Recently added, On this day, Browse and Free up space. Small tiles only: no private picture full-width.
+// Home's sections: Starred, Saved searches, Recently added, On this day, Browse and Free up space. Small tiles only: no private picture full-width.
 // Colour tokens only, except the white text and black scrim that sit on photos.
 
 private val StripPadding = PaddingValues(horizontal = 16.dp)
@@ -137,6 +140,32 @@ private fun FileStrip(title: String, origin: String, files: List<SourceFile>, on
                     Opener.queue(files)
                     actions.onOpenFile(it, origin)
                 }
+            }
+        }
+    }
+}
+
+/** The searches the person saved, latest first: a tap runs one again, its X removes it ([remove] offers Undo). */
+@Composable
+internal fun SavedSearchesSection(saved: List<String>, go: (Route) -> Unit, remove: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionHeader(Words.strings.savedSearches)
+        LazyRow(contentPadding = StripPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(saved, key = { it }, contentType = { "saved" }) { phrase ->
+                InputChip(
+                    selected = false,
+                    onClick = { go(SearchRoute(query = phrase, run = true)) },
+                    label = { Text(phrase, maxLines = 1) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_bookmark), contentDescription = null, Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        Icon(
+                            painterResource(R.drawable.ic_close),
+                            contentDescription = Words.strings.removeSavedSearch,
+                            Modifier.size(18.dp).clip(CircleShape).clickable(role = Role.Button) { remove(phrase) },
+                        )
+                    },
+                    modifier = Modifier.animateItem(),
+                )
             }
         }
     }
@@ -281,8 +310,8 @@ private fun SamePersonCard(pairs: List<SamePerson>, answer: (SamePerson, same: B
 private val SAME_PERSON_FACE = 56.dp
 
 /**
- * Browse: each kind with its count, then Folders; three a row, two at large text. Documents holds PDFs too and opens the
- * PDFs when there are any (Browse lists one kind at a time).
+ * Browse: each kind with its count, then Folders ([folders] 0 leaves it out, as when the navigation rail has it); three a
+ * row, two at large text. Documents holds PDFs too and opens the PDFs when there are any (Browse lists one kind at a time).
  */
 @Composable
 internal fun BrowseSection(kinds: List<BrowseKind>, folders: Long, go: (Route) -> Unit) {

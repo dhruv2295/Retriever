@@ -121,6 +121,41 @@ fun Retriever.searchNamesCancellable(
     done: (SearchEngine.SearchResult?, Throwable?) -> Unit,
 ): AutoCloseable = cancellable({ searchNames(q, kinds, limit, onlyStarred, literal) }, done)
 
+/**
+ * [Retriever.search] with the search screen's own filters (see the overload that takes [folder]) and the first run's
+ * [scope]; null filters narrow nothing.
+ */
+fun Retriever.searchFilteredCancellable(
+    q: String,
+    kinds: Set<Kind>?,
+    limit: Int,
+    onlyStarred: Boolean,
+    literal: Boolean,
+    scope: List<Long>?,
+    folder: String?,
+    from: Long?,
+    to: Long?,
+    personIds: Set<Long>?,
+    sort: SearchSort,
+    done: (SearchEngine.SearchResult?, Throwable?) -> Unit,
+): AutoCloseable = cancellable({ search(q, kinds, limit, onlyStarred, literal, scope, folder, from, to, personIds, sort) }, done)
+
+/** [Retriever.searchNames] with the same filters as [searchFilteredCancellable], so both phases find the same files. */
+fun Retriever.searchNamesFilteredCancellable(
+    q: String,
+    kinds: Set<Kind>?,
+    limit: Int,
+    onlyStarred: Boolean,
+    literal: Boolean,
+    scope: List<Long>?,
+    folder: String?,
+    from: Long?,
+    to: Long?,
+    personIds: Set<Long>?,
+    sort: SearchSort,
+    done: (SearchEngine.SearchResult?, Throwable?) -> Unit,
+): AutoCloseable = cancellable({ searchNames(q, kinds, limit, onlyStarred, literal, scope, folder, from, to, personIds, sort) }, done)
+
 fun Retriever.searchImageDataCancellable(
     jpeg: NSData,
     kinds: Set<Kind>?,
@@ -190,6 +225,9 @@ fun Retriever.observeSampleFiles(cb: (List<SampleFile>) -> Unit): AutoCloseable 
 
 /** Home's facts ([Retriever.home]); open it while Home shows, close it when Home goes. */
 fun Retriever.observeHome(cb: (HomeFacts) -> Unit): AutoCloseable = observe(home(), cb)
+
+/** [Retriever.savedSearches], latest saved first, again after each save or removal. */
+fun Retriever.observeSavedSearches(cb: (List<String>) -> Unit): AutoCloseable = observe(savedSearches(), cb)
 
 /** [Retriever.suggestions] of [fileIds] (null: every file read); open it while the suggestions show. */
 fun Retriever.observeSuggestions(fileIds: Set<Long>?, cb: (List<String>) -> Unit): AutoCloseable = observe(suggestions(fileIds), cb)
