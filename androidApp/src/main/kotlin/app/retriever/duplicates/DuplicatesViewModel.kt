@@ -187,7 +187,7 @@ class DuplicatesViewModel(
                 }
             }
             accessService.refresh()
-            val result = deleter.deleteOrAsk(copies, accessService.state.value.allFiles)
+            val result = deleter.deleteOrAsk(copies, accessService.state.value.allFiles, trash = now.mode == CleanupMode.SIMILAR)
             val consent = result.consent
             if (consent == null) finishDelete(uris, result.deleted) else confirmations.send(consent)
         }

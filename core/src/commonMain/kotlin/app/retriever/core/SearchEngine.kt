@@ -519,8 +519,8 @@ class SearchEngine(
         /** Rows each lane hands to fusion: [CANDIDATES] for a first page, in proportion past it, so "Show more" finds more. */
         val candidates = maxOf(CANDIDATES, req.limit * CANDIDATES / SearchTiming.LIMIT)
 
-        /** The content scope for the keyword lane's SQL, so it applies before the cap; null when unscoped or too big to bind. */
-        val scope = if (req.contentIds == null) null else contentIds?.takeIf { it.size <= MAX_BOUND_IDS }?.asList()
+        /** The content scope for the keyword lane's SQL, so it applies before the cap; null when unscoped, starred-only in SQL, or too big to bind. */
+        val scope = if (req.onlyStarred && req.contentIds == null) null else contentIds?.takeIf { it.size <= MAX_BOUND_IDS }?.asList()
 
         fun admits(fileId: Long) = ids == null || sortedHas(ids, fileId)
 

@@ -40,12 +40,17 @@ class MediaDeleter(context: Context) {
     /**
      * Deletes [uris]: at once what the app may delete itself, and Android's confirmation for the rest, which goes in
      * [Deletion.consent]. Without all-files access, Android itself asks the person before others' photos and videos go.
+     * With [trash], MediaStore photos/videos go through Android's Trash confirmation (recoverable for 30 days) even when
+     * the app holds all-files access.
      */
-    suspend fun deleteOrAsk(uris: List<String>, allFiles: Boolean): Deletion {
-        val ask = if (allFiles) emptyList() else uris.filterNot { it.startsWith(SafSource.PREFIX) }
+    suspend fun deleteOrAsk(uris: List<String>, allFiles: Boolean, trash: Boolean = false): Deletion {
+        val ask = if (allFiles && !trash) emptyList() else uris.filterNot { it.startsWith(SafSource.PREFIX) }
         val deleted = delete(uris - ask.toSet())
-        val consent = if (ask.isEmpty()) null else request(ask)
-        return Deletion(deleted, if (consent == null) emptyList() else ask, consent)
+        if (ask.isEmpty()) return Deletion(deleted, emptyList(), null)
+        val consent = if (trash) requestTrash(ask) else request(ask)
+        if (consent != null) return Deletion(deleted, ask, consent)
+        // Non-media URIs can't be trashed via MediaStore; fall back to direct delete when permitted.
+        return if (trash && allFiles) Deletion(deleted + delete(ask), emptyList(), null) else Deletion(deleted, emptyList(), null)
     }
 
     /** Android's own confirmation for deleting others' photos and videos, or null when it can't ask. */
@@ -54,6 +59,15 @@ class MediaDeleter(context: Context) {
         MediaStore.createDeleteRequest(resolver, items).intentSender
     } catch (e: Exception) {
         LogSink.write(BuildConfig.DEBUG, "delete request failed", e)
+        null
+    }
+
+    /** Android's own confirmation for moving photos and videos to Trash (recoverable), or null when it can't ask. */
+    fun requestTrash(uris: List<String>): IntentSender? = try {
+        val items = uris.map { mediaItemUri(resolver, it) ?: return null }
+        MediaStore.createTrashRequest(resolver, items, true).intentSender
+    } catch (e: Exception) {
+        LogSink.write(BuildConfig.DEBUG, "trash request failed", e)
         null
     }
 }
