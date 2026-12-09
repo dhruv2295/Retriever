@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The widget's pill. colorBackground is the host theme's surface: on Android 12+ the launcher themes widgets with the
-     wallpaper's dynamic colors (light or dark), and on Android 11 it is the device default's. -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="?android:attr/colorBackground" />
-    <corners android:radius="100dp" />
-</shape>
+<!-- The widget's pill: a fixed 56dp band centred in the launcher's cell, as Google's search bar, so a tall cell doesn't
+     swell it into a capsule. colorBackground is the host theme's surface: on Android 12+ the launcher themes widgets with
+     the wallpaper's dynamic colors (light or dark), and on Android 11 it is the device default's. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:height="56dp"
+        android:gravity="center_vertical|fill_horizontal">
+        <shape android:shape="rectangle">
+            <solid android:color="?android:attr/colorBackground" />
+            <corners android:radius="100dp" />
+        </shape>
+    </item>
+</layer-list>
