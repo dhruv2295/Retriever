@@ -14,6 +14,8 @@ data class ReadingProgress(
     val rereads: Long = 0,
     /** Files read without vectors that the model will add search by description to; a subset count, never a partition bucket. */
     val meaningWaiting: Long = 0,
+    /** Of [meaningWaiting], the files in [nameOnly]: pictures with no words or labels, whose vector will be their content. */
+    val meaningNameOnly: Long = 0,
     /** Photos read with search by description whose words (Extraction.WORDS) are still to read; a subset of [read]. */
     val wordsWaiting: Long = 0,
     /** The phone's files have all been counted once (the first full scan is written); until then the totals still grow. */
@@ -24,6 +26,10 @@ data class ReadingProgress(
     val contentRead: Long get() = read + partlyRead
     val waiting: Long get() = scheduled + notScheduled
     val libraryTotal: Long get() = processed + waiting
+
+    /** The meaning pass's count: of the files it covers, those with search by description. */
+    val meaningTotal: Long get() = contentRead + meaningNameOnly
+    val meaningDone: Long get() = meaningTotal - meaningWaiting
 
     /** The one count rule: every file no longer waiting, searchable inside, found by name only or couldn't be opened. */
     val processed: Long get() = contentRead + nameOnly + couldntRead
@@ -510,7 +516,7 @@ object ReadingPolicy {
         }
         val (done, total) = when {
             looking != null -> looking.done to looking.done + looking.pending
-            meaning -> progress.contentRead - progress.meaningWaiting to progress.contentRead
+            meaning -> progress.meaningDone to progress.meaningTotal
             else -> progress.processed to progress.libraryTotal
         }
         val laterOnly = phase == ReadingPhase.DEEPENING || photoWords || (restStopped && !meaning && looking == null)

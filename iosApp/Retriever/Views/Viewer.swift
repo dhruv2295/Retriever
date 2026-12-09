@@ -9,6 +9,7 @@ import Photos
 import QuickLook
 import RetrieverCore
 import SwiftUI
+import VisionKit
 
 /// A file's place in the list it was opened from.
 struct Place: Hashable {
@@ -715,7 +716,7 @@ struct PhotoViewer: View {
     var body: some View {
         let file = files[selection]
         TabView(selection: $selection) {
-            ForEach(files.indices, id: \.self) { PhotoPage(file: files[$0]).tag($0) }
+            ForEach(files.indices, id: \.self) { PhotoPage(file: files[$0], highlighted: reading && $0 == selection).tag($0) }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
         .background(Color.black.ignoresSafeArea())
@@ -723,12 +724,12 @@ struct PhotoViewer: View {
             if !people.isEmpty { PeopleInPhoto(people: people) }
         }
         .viewerBar(file, detail: Place.label(index: selection, count: files.count)) {
-            if let text, !text.isEmpty {
-                Button {
-                    reading = true
-                } label: {
-                    Label(Words.shared.strings.textInPhoto, systemImage: "doc.text.viewfinder").labelStyle(.iconOnly)
+            // Live Text finds the words on the photo itself; this lights them up, as its own corner button would.
+            if let text, !text.isEmpty, ImageAnalyzer.isSupported {
+                Toggle(isOn: $reading) {
+                    Label(Words.shared.strings.textInPhoto, systemImage: "text.viewfinder").labelStyle(.iconOnly)
                 }
+                .toggleStyle(.button)
             }
             // Matching a photo needs search by meaning, as Search's own photo button.
             if let model, model.meaningSearch {
@@ -741,8 +742,8 @@ struct PhotoViewer: View {
         }
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
-        .sheet(isPresented: $reading) { PhotoText(text: text ?? "") }
         .task(id: file.uri) {
+            reading = false
             text = nil
             people = []
             guard let retriever = model?.services?.retriever else { return }
@@ -751,39 +752,6 @@ struct PhotoViewer: View {
             guard !Task.isCancelled else { return }
             (text, people) = (found, inIt)
         }
-    }
-}
-
-/// The words Retriever read in a photo, to select or copy whole.
-private struct PhotoText: View {
-    let text: String
-    @State private var copied = false
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding()
-            }
-            .navigationTitle(Words.shared.strings.textInPhoto)
-            .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom) {
-                Button {
-                    UIPasteboard.general.string = text
-                    copied = true
-                    AccessibilityNotification.Announcement(Words.shared.strings.textCopied).post()
-                } label: {
-                    Label(copied ? Words.shared.strings.textCopied : Words.shared.strings.copyAllText, systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.primaryAction)
-                .controlSize(.large)
-                .padding()
-                .background(.bar)
-            }
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(Words.shared.DONE) { dismiss() } } }
-        }
-        .presentationDetents([.medium, .large])
     }
 }
 
@@ -822,6 +790,7 @@ private struct PeopleInPhoto: View {
 
 private struct PhotoPage: View {
     let file: SourceFile
+    var highlighted = false
     @State private var image: UIImage?
     @State private var progress: Double?
     @State private var failed = false
@@ -832,7 +801,7 @@ private struct PhotoPage: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let image {
-                ZoomableImage(image: image)
+                ZoomableImage(image: image, highlighted: highlighted)
                     .accessibilityIdentifier("viewer.photo")
                     .ignoresSafeArea()
                     .accessibilityLabel(Words.shared.strings.photoSpoken(kind: Words.shared.kindLabel(kind: file.kind), name: file.name))
@@ -881,9 +850,10 @@ private struct PhotoPage: View {
     }
 }
 
-/// Pinch or double-tap to zoom.
+/// Pinch or double-tap to zoom. Its words are Live Text: a long-press selects them, and `highlighted` lights them up.
 private struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
+    var highlighted = false
 
     func makeUIView(context: Context) -> UIScrollView {
         let scroll = UIScrollView()
@@ -897,6 +867,15 @@ private struct ZoomableImage: UIViewRepresentable {
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         scroll.addSubview(view)
         context.coordinator.imageView = view
+        if ImageAnalyzer.isSupported {
+            // Live Text needs the image view's touches; the scroll view's gestures still get them.
+            view.isUserInteractionEnabled = true
+            let interaction = ImageAnalysisInteraction()
+            // The viewer's Text button stands in for the corner one, which would sit under the bars and zoom with the photo.
+            interaction.isSupplementaryInterfaceHidden = true
+            view.addInteraction(interaction)
+            context.coordinator.interaction = interaction
+        }
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
         tap.numberOfTapsRequired = 2
         scroll.addGestureRecognizer(tap)
@@ -904,13 +883,37 @@ private struct ZoomableImage: UIViewRepresentable {
     }
 
     func updateUIView(_ scroll: UIScrollView, context: Context) {
-        context.coordinator.imageView?.image = image
+        context.coordinator.show(image, highlighted: highlighted)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    final class Coordinator: NSObject, UIScrollViewDelegate {
+    @MainActor final class Coordinator: NSObject, UIScrollViewDelegate {
         weak var imageView: UIImageView?
+        var interaction: ImageAnalysisInteraction?
+        private static let analyzer = ImageAnalyzer()
+        private var analyzed: UIImage?
+        private var analysis: Task<Void, Never>?
+        private var highlighted = false
+
+        /// Shows `image`, read for Live Text once per image, with its words lit while `highlighted`.
+        func show(_ image: UIImage, highlighted: Bool) {
+            imageView?.image = image
+            self.highlighted = highlighted
+            guard let interaction else { return }
+            interaction.selectableItemsHighlighted = highlighted
+            guard image !== analyzed else { return }
+            analyzed = image
+            analysis?.cancel()
+            interaction.analysis = nil
+            analysis = Task { [weak self] in
+                let found = try? await Self.analyzer.analyze(image, configuration: ImageAnalyzer.Configuration([.text]))
+                guard !Task.isCancelled, let found, let self else { return }
+                interaction.analysis = found
+                interaction.preferredInteractionTypes = .automatic
+                interaction.selectableItemsHighlighted = self.highlighted
+            }
+        }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
 

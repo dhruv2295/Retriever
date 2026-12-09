@@ -1192,7 +1192,7 @@ internal object Japanese : Strings {
     override val nextFile = "次のファイル"
 
     // AppModel+Loop
-    override fun keepProcessingFailed(words: DeviceWords) = "Retrieverを使っていない間、iOSで処理を続けられませんでした。Retrieverを開いたままにするか、${dev(words)}の充電中に処理するよう設定してください。"
+    override fun keepProcessingFailed(words: DeviceWords) = "今は、Retrieverを離れるとiOSで処理を続けられません。Retrieverを開いたままにするか、${dev(words)}の充電中に処理するよう設定してください。"
 
     // AppModel+Settings
     override val couldntChangePersonCurly = "この人物を変更できませんでした。もう一度お試しください。"

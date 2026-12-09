@@ -32,12 +32,13 @@ class ReadingContractTest {
         val keyword = store.countsNow(includeTails = false, kinds = kinds).progress
         assertEquals(ReadingProgress(read = 3, nameOnly = 1), keyword, "text and labels are read without a model")
         val model = store.countsNow(kinds = kinds).progress
-        assertEquals(ReadingProgress(read = 2, partlyRead = 1, nameOnly = 1, laterPasses = 1, meaningWaiting = 3), model)
+        assertEquals(ReadingProgress(read = 2, partlyRead = 1, nameOnly = 1, laterPasses = 1, meaningWaiting = 3, meaningNameOnly = 1), model)
         assertEquals(keyword.contentRead, model.contentRead, "the meaning upgrade never moves files out of C = F + P")
+        assertEquals(1L to 4L, model.meaningDone to model.meaningTotal, "c waits outside C, so it counts in the total: never 0 of 3")
 
         store.setTailAttempts(store.tailChunksIn(listOf(a)).single().id, 3)
         val exhausted = store.countsNow(kinds = kinds).progress
-        assertEquals(ReadingProgress(read = 1, partlyRead = 2, nameOnly = 1, laterPasses = 1, meaningWaiting = 2), exhausted)
+        assertEquals(ReadingProgress(read = 1, partlyRead = 2, nameOnly = 1, laterPasses = 1, meaningWaiting = 2, meaningNameOnly = 1), exhausted)
     }
 
     @Test fun realOutcomesPartitionMetadataFailuresTailsAndDisabledKinds() {

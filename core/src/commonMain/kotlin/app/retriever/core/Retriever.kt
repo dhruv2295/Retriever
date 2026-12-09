@@ -569,8 +569,18 @@ class Retriever(
         val device = monitor.state()
         val low = batteryIsLow(device)
         val p = store.prefs()
-        return ReadingPolicy.blocker(p, device, sampleSession(), low, fewWaiting())
+        val sample = sampleSession()
+        // Setup's files take the tune's rule: its fifty-percent floor, whatever the schedule.
+        val setup = !sample && setupDescribing()
+        return ReadingPolicy.blocker(p, device, sample || setup, low, setup || fewWaiting())
     }
+
+    /**
+     * Setup's own files ([tasteIds]) still waiting for search by description once the model is ready. Home's card says it
+     * comes when setup finishes, but a session that ended while the model downloaded left them to the charger rule. Every
+     * batch then reads them alone ([runBatch]), or this rule would read the whole library; later parts wait for the charger.
+     */
+    private fun setupDescribing(): Boolean = !noModel() && store.tasteIds().let { it.isNotEmpty() && store.describeWaitingIn(it) > 0 }
 
     /**
      * Something is on the screen: Retriever, or another app while files are processed. A GPU that stalls rendering
@@ -959,12 +969,16 @@ class Retriever(
             }
             // Under the first run's SAMPLE scope only the plan is work: the idle check and the engine's pages.
             selectPace(factory.profileNow(stored, onScreen))
-            val ids = loadScope()
+            // Or setup's files alone, on their own rule (setupDescribing); the next batch reads the rest on its rule.
+            val sample = loadScope()
+            val setupFiles = if (sample == null && setupDescribing()) store.tasteIds() else null
+            val ids = sample ?: setupFiles
             val pending = if (ids == null) store.pendingByKind().values.sum() else store.pendingIn(ids).size.toLong()
 
             // Later parts follow the same safety/session policy, then the saved schedule.
-            fun deepenBlocker(): StopReason? = ReadingPolicy.blocker(store.prefs(), monitor.state(), uiVisible && sampleSession())
-            fun canDeepen(): Boolean = (mayDeepen || (uiVisible && sampleSession())) && !keywordOnly && deepenBlocker() == null
+            fun deepenBlocker(): StopReason? =
+                if (setupFiles != null) readingBlocker() else ReadingPolicy.blocker(store.prefs(), monitor.state(), uiVisible && sampleSession())
+            fun canDeepen(): Boolean = (mayDeepen || setupFiles != null || (uiVisible && sampleSession())) && !keywordOnly && deepenBlocker() == null
             val deepen = canDeepen()
             val tails = when {
                 deepen || keywordOnly -> 0L
@@ -1061,13 +1075,17 @@ class Retriever(
                 )
             } else {
                 val rank = ids.withIndex().associate { it.value to it.index }
+                // The demo's plan as it stands, so its Continue stops this batch; or setup's files.
+                val planned = { sampleIds.value ?: setupFiles.orEmpty() }
+                // Setup's files leave their later parts to the charger, as setupDescribing counts them.
+                val tail = { c: Store.TailChunk -> if (setupFiles != null) !c.locator.startsWith(LATER) else c.locator != LATER + WORDS }
                 // Tails of planned files deepen after their heads; an empty plan stops DONE and nothing else is read.
                 IndexEngine(
                     store, extractor, e, monitor, settings, ::onFile, awaitUi = ::awaitUi,
                     // One at a time, strictly in plan order.
-                    pendingPage = { store.pendingIn(sampleIds.value.orEmpty()).sortedBy { rank[it.id] }.take(1) },
-                    tailPage = { store.tailChunksIn(sampleIds.value.orEmpty()).filter { it.locator != LATER + WORDS } },
-                    wordsPage = { store.tailChunksIn(sampleIds.value.orEmpty()).filter { it.locator == LATER + WORDS } },
+                    pendingPage = { store.pendingIn(planned()).sortedBy { rank[it.id] }.take(1) },
+                    tailPage = { store.tailChunksIn(planned()).filter(tail) },
+                    wordsPage = { store.tailChunksIn(planned()).filter { it.locator == LATER + WORDS } },
                     onCurrent = ::onCurrent,
                     configurationChanged = changedConfiguration,
                     policyStop = policyStop,
@@ -1084,6 +1102,10 @@ class Retriever(
             // Read, with photos still to look at for faces: the next batch gives them all its time, or the deepen rule's time.
             if (result.stopReason == StopReason.DONE && facesOn && store.facesProgress().pending > 0) {
                 return deepenBlocker()?.let(::end) ?: end(StopReason.DONE).let { NextRun.SOON }
+            }
+            // Setup's files done: the rest now if its own rule allows, else for the reason it waits.
+            if (result.stopReason == StopReason.DONE && setupFiles != null && !setupDescribing()) {
+                return readingBlocker()?.let(::end) ?: end(StopReason.DONE).let { NextRun.SOON }
             }
             return end(result.stopReason)
         } catch (e: CancellationException) {

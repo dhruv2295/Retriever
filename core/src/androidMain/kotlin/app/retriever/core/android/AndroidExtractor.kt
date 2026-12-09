@@ -75,6 +75,7 @@ import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
@@ -136,6 +137,9 @@ private fun openPdfPreV(fd: ParcelFileDescriptor): PdfDoc = PdfRendererPreV(fd).
         }
     }
 }
+
+/** A word in a photo, its box in fractions of the photo's width and height. */
+class PictureWord(val text: String, val left: Float, val top: Float, val right: Float, val bottom: Float)
 
 /** Labels only add to a picture: when labeling fails, the picture and its text are kept without any. */
 internal suspend fun optionalLabels(log: MediaLog, label: suspend () -> String): String = try {
@@ -326,20 +330,41 @@ class AndroidExtractor(private val context: Context, private val log: MediaLog) 
 
     // ponytail: an image read while its script's recognizer is still downloading keeps the other scripts' text and is
     // not read again; failing it instead would skip every screenshot on a phone without Play services.
-    private suspend fun ocr(bitmap: Bitmap): String {
-        unbundledRequested
-        val image = InputImage.fromBitmap(bitmap, 0)
-        return readScripts(ocrOrder(languageTags)) { recognize(recognizer(it), image) }
+    private suspend fun ocr(bitmap: Bitmap): String = read(bitmap)?.text?.trim().orEmpty()
+
+    /**
+     * The words in the picture at [uri] line by line, in reading order, each word's box in fractions of the picture; null
+     * when it can't be decoded. Decoded as a screenshot's first read decodes it, so small text is read as the index read
+     * it, and read with the same script's reader.
+     */
+    suspend fun textLines(uri: String): List<List<PictureWord>>? {
+        val bitmap = ImageBytes.bitmap(context, uri.toUri(), MAX_PAGE_PX, maxShort = OCR_SHORT_PX) ?: return null
+        val (w, h) = bitmap.width.toFloat() to bitmap.height.toFloat()
+        return read(bitmap)?.textBlocks.orEmpty().flatMap { it.lines }.map { line ->
+            line.elements.mapNotNull { word -> word.boundingBox?.let { PictureWord(word.text, it.left / w, it.top / h, it.right / w, it.bottom / h) } }
+        }.filter { it.isNotEmpty() }
     }
 
-    /** The text and the recognizer's own confidence in it, averaged over its lines by length; nothing when it fails. */
-    private suspend fun recognize(client: TextRecognizer, image: InputImage): OcrReading {
-        val text = try {
-            client.process(image).awaitResult()
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            return OcrReading.NONE
+    /** [bitmap] as the best of the phone's scripts' readers reads it ([readScripts]); null when none can. */
+    private suspend fun read(bitmap: Bitmap): Text? {
+        unbundledRequested
+        val image = InputImage.fromBitmap(bitmap, 0)
+        val texts = HashMap<String, Text>()
+        val best = readScripts(ocrOrder(languageTags)) { script ->
+            recognize(recognizer(script), image)?.let { text -> reading(text).also { texts[it.text] = text } } ?: OcrReading.NONE
         }
+        return texts[best]
+    }
+
+    private suspend fun recognize(client: TextRecognizer, image: InputImage): Text? = try {
+        client.process(image).awaitResult()
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        null
+    }
+
+    /** [text] and the recognizer's own confidence in it, averaged over its lines by length. */
+    private fun reading(text: Text): OcrReading {
         val lines = text.textBlocks.flatMap { it.lines }
         val chars = lines.sumOf { it.text.length }
         val confidence = if (chars == 0) 0f else lines.sumOf { it.confidence.toDouble() * it.text.length }.toFloat() / chars

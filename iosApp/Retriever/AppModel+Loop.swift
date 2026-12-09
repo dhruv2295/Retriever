@@ -138,7 +138,7 @@ extension AppModel {
                 } else {
                     services.lifecycle?.enterBackground()
                 }
-                readingMessage = Words.shared.strings.keepProcessingFailed(words: Copy.words)
+                if snap?.readProgress.unfinished == true { readingMessage = Self.handoffRefused }
                 return
             }
             // A newer explicit command may already own the batch; a stale submit must not cancel it.

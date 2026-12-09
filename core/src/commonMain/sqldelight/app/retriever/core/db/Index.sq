@@ -443,6 +443,11 @@ ORDER BY c.id;
 tailCountsIn:
 SELECT COUNT(*), COUNT(DISTINCT file_id) FROM chunks WHERE file_id IN (SELECT id FROM files WHERE state = 'INDEXED') AND vector IS NULL AND tail_attempts < 3 AND file_id IN ?;
 
+-- Of these files, the chunks tailChunksIn gives that wait only for a vector: later parts and photos' words ('later:') left out.
+describeWaitingIn:
+SELECT COUNT(*) FROM chunks c JOIN files f ON f.id = c.file_id
+WHERE f.state = 'INDEXED' AND c.vector IS NULL AND c.tail_attempts < 3 AND c.locator NOT LIKE 'later:%' AND c.file_id IN ?;
+
 tailChunkCount:
 SELECT COUNT(*) FROM chunks WHERE file_id IN (SELECT id FROM files WHERE state = 'INDEXED') AND vector IS NULL AND tail_attempts < 3;
 

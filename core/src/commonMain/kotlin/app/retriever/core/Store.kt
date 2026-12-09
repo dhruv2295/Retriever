@@ -529,6 +529,9 @@ class Store(sqlDriver: SqlDriver, internal val log: (String, Throwable?) -> Unit
         return counts.sumOf { it.first } to counts.sumOf { it.second }
     }
 
+    /** Of [ids], the chunks still waiting only for search by description: no later parts, no photos' words. */
+    internal fun describeWaitingIn(ids: Collection<Long>): Long = inChunks(ids) { listOf(q.describeWaitingIn(it).executeAsOne()) }.sum()
+
     fun tailChunkCount(): Long = q.tailChunkCount().executeAsOne()
 
     /** [LATER] placeholders with tries left, oldest first. */
@@ -840,6 +843,7 @@ class Store(sqlDriver: SqlDriver, internal val log: (String, Throwable?) -> Unit
             laterPasses = scoped.filter { it.coverage == Coverage.PARTIAL && it.later }.sumOf { it.n },
             sample = ids != null,
             meaningWaiting = scoped.filter { it.meaning }.sumOf { it.n },
+            meaningNameOnly = scoped.filter { it.meaning && it.coverage == Coverage.NAME }.sumOf { it.n },
             wordsWaiting = scoped.filter { it.words }.sumOf { it.n },
             rereads = (rows.filterKeys { it.second == FileState.PENDING && it.first in kinds }.values.sum() - scheduled).coerceAtLeast(0),
             counted = meta(LAST_FULL_SCAN_KEY) != null,
@@ -870,6 +874,7 @@ class Store(sqlDriver: SqlDriver, internal val log: (String, Throwable?) -> Unit
                     laterPasses = progress.laterPasses,
                     sample = true,
                     meaningWaiting = progress.meaningWaiting,
+                    meaningNameOnly = progress.meaningNameOnly,
                     wordsWaiting = progress.wordsWaiting,
                     rereads = progress.rereads,
                 )

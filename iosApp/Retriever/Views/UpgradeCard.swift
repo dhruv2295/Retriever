@@ -95,12 +95,11 @@ struct UpgradeCard: View {
     @ViewBuilder private var meaning: some View {
         if let snap = model.snap {
             let progress = snap.readProgress
-            let read = Double(max(progress.contentRead, 1))
             Text(Words.shared.addingMeaning(progress: progress)).font(.subheadline).monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
             // While files are still read, the status line's count is the one count: no second bar here.
             if Words.shared.meaningCounted(progress: progress) {
-                ProgressView(value: Double(progress.contentRead - progress.meaningWaiting) / read).accessibilityHidden(true)
+                ProgressView(value: Double(progress.meaningDone) / Double(max(progress.meaningTotal, 1))).accessibilityHidden(true)
             }
         }
     }

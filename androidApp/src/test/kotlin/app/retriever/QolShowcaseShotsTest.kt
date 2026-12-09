@@ -108,7 +108,6 @@ import app.retriever.viewer.DocUi
 import app.retriever.viewer.FindField
 import app.retriever.viewer.MatchPill
 import app.retriever.viewer.PdfPageFrame
-import app.retriever.viewer.PhotoTextContent
 import app.retriever.viewer.ViewerTopBar
 import app.retriever.viewer.pdfSubtitle
 import app.retriever.viewer.positionLabel
@@ -624,51 +623,6 @@ class QolShowcaseShotsTest {
         rule.onNodeWithText(Words.strings.matchOf(2, 5)).assertExists()
         rule.waitForIdle()
         rule.shot("qol_pdf_stepper_light")
-    }
-
-    // --- 12. A photo's text ---
-
-    @Test fun photoOcr() {
-        val shot = viewed.first { it.kind == Kind.PHOTO }
-        val picture = Pictures.receipt(RECEIPT, width = 1080, height = 1920).asImageBitmap()
-        rule.setContent {
-            ShotTheme(false) {
-                // The viewer is always dark, as PhotoScreen draws it.
-                RetrieverTheme(dark = true, dynamic = false) {
-                    val scope = rememberCoroutineScope()
-                    val stars = remember { Starring(MutableStateFlow(emptySet()), { _, _ -> }, scope) }
-                    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
-                        Image(picture, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        ViewerTopBar(
-                            shot.name,
-                            shot.uri,
-                            stars,
-                            onBack = {},
-                            subtitle = positionLabel(11, 248),
-                            colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.5f)),
-                            extraActions = {
-                                IconButton(onClick = {}) { Icon(painterResource(R.drawable.ic_text_fields), contentDescription = Words.strings.textInPhoto) }
-                            },
-                        )
-                        // The sheet is a dialog window Robolectric can't capture, so it is drawn in place, over its scrim.
-                        Box(Modifier.fillMaxSize().background(BottomSheetDefaults.ScrimColor))
-                        Surface(
-                            shape = BottomSheetDefaults.ExpandedShape,
-                            color = BottomSheetDefaults.ContainerColor,
-                            tonalElevation = BottomSheetDefaults.Elevation,
-                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                BottomSheetDefaults.DragHandle()
-                                PhotoTextContent(RECEIPT.joinToString("\n"), onCopy = {})
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        rule.onNodeWithText(Words.strings.copyAllText).assertExists()
-        rule.shot("qol_photo_ocr_light")
     }
 
     @Composable

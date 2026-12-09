@@ -479,7 +479,7 @@ object Words {
      * Once they are done, the status line's own count.
      */
     fun addingMeaning(progress: ReadingProgress): String = if (meaningCounted(progress)) {
-        strings.addingMeaning(progress.contentRead - progress.meaningWaiting, progress.contentRead)
+        strings.addingMeaning(progress.meaningDone, progress.meaningTotal)
     } else {
         MEANING_CATCHING_UP
     }

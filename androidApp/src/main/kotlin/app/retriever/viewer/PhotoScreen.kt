@@ -7,6 +7,7 @@ import android.util.Size
 import android.view.WindowInsetsController
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDp
@@ -15,44 +16,35 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -68,21 +60,38 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import app.retriever.R
+import app.retriever.core.Extractor
 import app.retriever.core.Retriever
 import app.retriever.core.Words
+import app.retriever.core.android.AndroidExtractor
+import app.retriever.core.android.PictureWord
 import app.retriever.core.motion.MascotMood
 import app.retriever.nav.PhotoRoute
 import app.retriever.starred.StarFailureEffect
@@ -99,17 +108,22 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.saket.telephoto.ExperimentalTelephotoApi
 import me.saket.telephoto.subsamplingimage.SubSamplingImage
 import me.saket.telephoto.subsamplingimage.SubSamplingImageErrorReporter
 import me.saket.telephoto.subsamplingimage.SubSamplingImageSource
 import me.saket.telephoto.subsamplingimage.rememberSubSamplingImageState
+import me.saket.telephoto.zoomable.Viewport
 import me.saket.telephoto.zoomable.ZoomSpec
+import me.saket.telephoto.zoomable.ZoomableState
 import me.saket.telephoto.zoomable.rememberZoomableState
+import me.saket.telephoto.zoomable.spatial.CoordinateSpace
 import me.saket.telephoto.zoomable.zoomable
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.mp.KoinPlatform
 import java.io.IOException
+import kotlin.math.hypot
 
 /** How far a photo at its fit is pulled down before letting go closes the viewer. */
 private val DISMISS_PULL = 120.dp
@@ -156,10 +170,19 @@ fun PhotoScreen(
     ImmersiveBars(chrome)
     // Koin may be absent in a bare UI test: no text then.
     val retriever = remember { KoinPlatform.getKoinOrNull()?.getOrNull<Retriever>() }
+    val reader = remember { KoinPlatform.getKoinOrNull()?.getOrNull<Extractor>() as? AndroidExtractor }
     val ocrText by produceState<String?>(null, current.uri) { value = photoText(retriever, current.uri) }
     var textShown by rememberSaveable(current.uri) { mutableStateOf(false) }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
+    // Where the words sit, read again from the photo while they are shown: the index keeps only the words.
+    val shownText by produceState<ShownText?>(null, current.uri, textShown) {
+        value = null
+        if (textShown) {
+            val uri = current.uri
+            value = ShownText(uri, photoLines(reader, uri)) { scope.launch { copyText(clipboard, Words.strings.textInPhoto, it, snackbar) } }
+        }
+    }
     RetrieverTheme(dark = true) {
         Scaffold(
             modifier = modifier,
@@ -175,6 +198,7 @@ fun PhotoScreen(
                     origin = route.origin,
                     onTap = { chrome = !chrome },
                     onDismiss = onBack,
+                    text = shownText,
                 ) { Opener.view(context, it.uri, it.mime) }
                 AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut()) {
                     // Light content on a dark scrim, so the bar reads over any photo in either theme.
@@ -188,7 +212,7 @@ fun PhotoScreen(
                         similar = onFindSimilar?.let { find -> { find(current.uri) } },
                         extraActions = {
                             if (!ocrText.isNullOrBlank()) {
-                                IconButton(onClick = { textShown = true }) {
+                                IconToggleButton(checked = textShown, onCheckedChange = { textShown = it }) {
                                     Icon(painterResource(R.drawable.ic_text_fields), contentDescription = Words.strings.textInPhoto)
                                 }
                             }
@@ -197,37 +221,172 @@ fun PhotoScreen(
                 }
             }
         }
-        val text = ocrText
-        if (textShown && text != null) {
-            PhotoTextSheet(text, onDismiss = { textShown = false }) {
-                textShown = false
-                scope.launch { copyText(clipboard, Words.strings.textInPhoto, text, snackbar) }
-            }
-        }
     }
 }
 
-/** The words read from a photo, to select a part of or copy whole. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PhotoTextSheet(text: String, onDismiss: () -> Unit, onCopy: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) { PhotoTextContent(text, onCopy) }
+/** The words in the photo at [uri], line by line, and where they sit; none without a reader or when they can't be read. */
+private suspend fun photoLines(reader: AndroidExtractor?, uri: String): List<List<PictureWord>> = try {
+    withContext(Dispatchers.IO) { reader?.textLines(uri) }.orEmpty()
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    emptyList()
 }
 
+/** The words over the photo at [uri], line by line, and what copying some of them does. */
+internal class ShownText(val uri: String, val lines: List<List<PictureWord>>, val onCopy: (String) -> Unit)
+
+/** A word shown over a photo, and which line it is on. */
+internal class LineWord(val word: PictureWord, val line: Int)
+
+/** [lines]' words in reading order. */
+internal fun wordsOf(lines: List<List<PictureWord>>) = lines.flatMapIndexed { i, line -> line.map { LineWord(it, i) } }
+
+/** The words in [range] as they read: a space between words on a line, a line break between lines. */
+internal fun textOf(words: List<LineWord>, range: IntRange) = buildString {
+    for (i in range) {
+        if (i > range.first) append(if (words[i].line == words[i - 1].line) ' ' else '\n')
+        append(words[i].word.text)
+    }
+}
+
+/** The box nearest [point], and how far [point] is from it (0 inside it); null with no boxes. */
+internal fun nearest(boxes: List<Rect>, point: Offset): Pair<Int, Float>? = boxes.indices.map { i ->
+    val r = boxes[i]
+    i to hypot(maxOf(r.left - point.x, 0f, point.x - r.right), maxOf(r.top - point.y, 0f, point.y - r.bottom))
+}.minByOrNull { it.second }
+
+/** This word's box on screen, the photo being shown in [bounds]. */
+internal fun PictureWord.on(bounds: Rect) =
+    Rect(bounds.left + left * bounds.width, bounds.top + top * bounds.height, bounds.left + right * bounds.width, bounds.top + bottom * bounds.height)
+
+/** The smallest box holding [boxes] from [range]. */
+private fun span(boxes: List<Rect>, range: IntRange) = range.map { boxes[it] }.reduce { a, b ->
+    Rect(minOf(a.left, b.left), minOf(a.top, b.top), maxOf(a.right, b.right), maxOf(a.bottom, b.bottom))
+}
+
+/**
+ * The photo dimmed with each line of its words lit, so the person sees what can be selected. A tap or a long-press on a
+ * word selects it, the handles stretch the selection word by word, and the system's own menu copies it.
+ */
+@OptIn(ExperimentalTelephotoApi::class)
 @Composable
-internal fun PhotoTextContent(text: String, onCopy: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(Words.strings.textInPhoto, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            Button(onClick = onCopy) {
-                Icon(painterResource(R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text(Words.strings.copyAllText)
+private fun PhotoTextLayer(text: ShownText, zoom: ZoomableState) {
+    val words = remember(text) { wordsOf(text.lines) }
+    val lines = remember(words) { words.indices.groupBy { words[it].line }.values.map { it.first()..it.last() } }
+    // Read while drawing or touched, so a pinch or a pan moves the words without recomposing them.
+    val boxes = {
+        val photo = with(zoom.coordinateSystem) { contentBounds(clipToViewport = false).rectIn(CoordinateSpace.Viewport) }
+        words.map { it.word.on(photo) }
+    }
+    var selection by remember(text) { mutableStateOf<IntRange?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    val shown = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { shown.animateTo(1f) }
+    val colors = LocalTextSelectionColors.current
+    val haptics = LocalHapticFeedback.current
+    val toolbar = LocalTextToolbar.current
+    val (edge, knob, reach) = with(LocalDensity.current) { Triple(1.5.dp.toPx(), 10.dp.toPx(), 24.dp.toPx()) }
+    // The handles hang below the selection's first and last words.
+    fun handles(b: List<Rect>, sel: IntRange) = Offset(b[sel.first].left, b[sel.first].bottom + knob) to Offset(b[sel.last].right, b[sel.last].bottom + knob)
+    var place by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    LaunchedEffect(selection, dragging) {
+        val sel = selection
+        val at = place
+        if (sel == null || dragging || at == null || !at.isAttached) {
+            toolbar.hide()
+        } else {
+            toolbar.showMenu(
+                span(boxes(), sel).translate(at.localToRoot(Offset.Zero)),
+                onCopyRequested = {
+                    text.onCopy(textOf(words, sel))
+                    selection = null
+                },
+                onSelectAllRequested = { selection = words.indices },
+            )
+        }
+    }
+    DisposableEffect(toolbar) { onDispose { toolbar.hide() } }
+    Canvas(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { place = it }
+            .semantics { contentDescription = textOf(words, words.indices) }
+            .pointerInput(words) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val b = boxes()
+                    val sel = selection
+                    // Grabbing a handle: the selection's other end stays put.
+                    val fixed = sel?.let {
+                        val (start, end) = handles(b, it)
+                        when {
+                            (down.position - end).getDistance() <= reach -> it.first
+                            (down.position - start).getDistance() <= reach -> it.last
+                            else -> null
+                        }
+                    }
+                    if (fixed != null) {
+                        down.consume()
+                        dragging = true
+                        drag(down.id) { change ->
+                            change.consume()
+                            val i = nearest(boxes(), change.position)?.first ?: return@drag
+                            val next = minOf(fixed, i)..maxOf(fixed, i)
+                            if (next != selection) {
+                                selection = next
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                        dragging = false
+                        return@awaitEachGesture
+                    }
+                    var released = false
+                    val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation().also { released = true } }
+                    // A pinch, a pan or a swipe took it.
+                    if (released && up == null) return@awaitEachGesture
+                    val hit = nearest(b, down.position)?.takeIf { it.second <= reach }?.first
+                    when {
+                        hit != null -> selection = hit..hit
+
+                        sel != null && released -> selection = null
+
+                        // A tap off the words with nothing selected is the photo's: it shows or hides the bars.
+                        else -> return@awaitEachGesture
+                    }
+                    if (released) {
+                        up?.consume()
+                    } else {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        do {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
             }
+            .graphicsLayer {
+                alpha = shown.value
+                compositingStrategy = CompositingStrategy.Offscreen
+            },
+    ) {
+        drawRect(Color.Black.copy(alpha = 0.55f))
+        val b = boxes()
+        lines.forEach { line ->
+            val box = span(b, line).let { it.inflate(it.height * 0.15f) }
+            val corner = CornerRadius(box.height * 0.25f)
+            drawRoundRect(Color.Black, box.topLeft, box.size, corner, blendMode = BlendMode.Clear)
+            drawRoundRect(Color.White.copy(alpha = 0.8f), box.topLeft, box.size, corner, style = Stroke(edge))
         }
-        SelectionContainer(Modifier.weight(1f, fill = false)) {
-            Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.verticalScroll(rememberScrollState()))
+        val sel = selection ?: return@Canvas
+        lines.forEach { line ->
+            val from = maxOf(line.first, sel.first)
+            val to = minOf(line.last, sel.last)
+            if (from <= to) span(b, from..to).let { drawRect(colors.backgroundColor, it.topLeft, it.size) }
         }
+        val (start, end) = handles(b, sel)
+        drawCircle(colors.handleColor, knob, start)
+        drawCircle(colors.handleColor, knob, end)
     }
 }
 
@@ -260,6 +419,7 @@ internal fun PhotoPager(
     origin: String = "",
     onTap: () -> Unit = {},
     onDismiss: (() -> Unit)? = null,
+    text: ShownText? = null,
     openWith: (PhotoItem) -> Unit,
 ) {
     // A photo at its fit follows a downward drag, fading, and closes past DISMISS_PULL; a zoomed one pans instead. The
@@ -290,7 +450,8 @@ internal fun PhotoPager(
             beyondViewportPageCount = 0,
         ) { page ->
             val current = page == pager.settledPage
-            PhotoPage(items[page], current = current, morph, origin, onTap, onZoomed = { if (current) zoomedIn = it }, openWith = openWith)
+            val shown = text?.takeIf { it.uri == items[page].uri }
+            PhotoPage(items[page], current = current, morph, origin, onTap, onZoomed = { if (current) zoomedIn = it }, text = shown, openWith = openWith)
         }
     }
 }
@@ -325,6 +486,7 @@ internal fun PhotoPage(
     origin: String,
     onTap: () -> Unit,
     onZoomed: (Boolean) -> Unit = {},
+    text: ShownText? = null,
     openWith: (PhotoItem) -> Unit,
 ) {
     val context = LocalContext.current
@@ -371,6 +533,7 @@ internal fun PhotoPage(
                 onSharp = { s -> sharp = s },
                 onTap,
                 onZoomed,
+                text,
                 Modifier.graphicsLayer {
                     alpha =
                         if (moving) 0f else 1f
@@ -402,7 +565,10 @@ internal fun PhotoPage(
     }
 }
 
-/** The zoomable photo, drawn in tiles; [onSharp] says whether it is in full quality, [onZoomed] whether the open one is zoomed in. */
+/**
+ * The zoomable photo, drawn in tiles, with its [text] over it while it is shown; [onSharp] says whether it is
+ * in full quality, [onZoomed] whether the open one is zoomed in.
+ */
 @Composable
 private fun PhotoTiles(
     shown: SubSamplingImageSource,
@@ -412,6 +578,7 @@ private fun PhotoTiles(
     onSharp: (Boolean) -> Unit,
     onTap: () -> Unit,
     onZoomed: (Boolean) -> Unit,
+    text: ShownText?,
     modifier: Modifier = Modifier,
 ) {
     val zoom = rememberZoomableState(ZoomSpec(maxZoomFactor = 4f))
@@ -434,5 +601,9 @@ private fun PhotoTiles(
         },
     )
     LaunchedEffect(image) { snapshotFlow { image.isImageDisplayedInFullQuality }.collect(onSharp) }
-    SubSamplingImage(image, contentDescription = name, modifier = modifier.fillMaxSize().zoomable(zoom, onClick = { onTap() }))
+    // The zoomable holds the words too, so a pinch or a pan over them still zooms.
+    Box(modifier.fillMaxSize().zoomable(zoom, onClick = { onTap() })) {
+        SubSamplingImage(image, contentDescription = name, modifier = Modifier.fillMaxSize())
+        if (text != null && text.lines.isNotEmpty()) PhotoTextLayer(text, zoom)
+    }
 }

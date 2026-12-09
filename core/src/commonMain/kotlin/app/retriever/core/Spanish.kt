@@ -1264,7 +1264,7 @@ internal object Spanish : Strings {
     override val nextFile = "Archivo siguiente"
 
     // AppModel+Loop
-    override fun keepProcessingFailed(words: DeviceWords) = "iOS no pudo seguir procesando mientras no usabas Retriever. " +
+    override fun keepProcessingFailed(words: DeviceWords) = "Ahora mismo, iOS no deja que Retriever siga procesando cuando sales de él. " +
         "Mantenlo abierto o deja que procese tus archivos mientras tu ${device(words)} se carga."
 
     // AppModel+Settings

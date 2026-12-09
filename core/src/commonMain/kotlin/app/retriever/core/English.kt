@@ -1170,7 +1170,7 @@ internal object English : Strings {
 
     // AppModel+Loop
     override fun keepProcessingFailed(words: DeviceWords) =
-        "iOS couldn’t keep processing while you weren’t using Retriever. Keep it open, or let it process your files while your ${words.device} charges."
+        "Right now, iOS won’t let Retriever keep processing after you leave it. Keep it open, or let it process your files while your ${words.device} charges."
 
     // AppModel+Settings
     override val couldntChangePersonCurly = "Couldn’t change this person. Try again."

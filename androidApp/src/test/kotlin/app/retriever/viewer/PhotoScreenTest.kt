@@ -3,6 +3,7 @@ package app.retriever.viewer
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -17,6 +18,7 @@ import androidx.core.net.toUri
 import app.retriever.ShotTheme
 import app.retriever.core.Kind
 import app.retriever.core.SourceFile
+import app.retriever.core.android.PictureWord
 import app.retriever.nav.PhotoRoute
 import app.retriever.ui.components.Thumbnails
 import kotlinx.coroutines.Dispatchers
@@ -111,12 +113,17 @@ class PhotoScreenTest {
         assertEquals(0, dismissed)
     }
 
-    @Test fun thePhotosTextShowsWithCopyAll() {
-        var copied = 0
-        rule.setContent { ShotTheme(true) { PhotoTextContent("Total 12.50\nThank you", onCopy = { copied++ }) } }
-        rule.onNodeWithText("Thank you", substring = true).assertExists()
-        rule.onNodeWithText("Copy all").performClick()
-        assertEquals(1, copied)
+    @Test fun aTapFindsItsWordAndCopiedWordsKeepTheirLines() {
+        val words = wordsOf(
+            listOf(
+                listOf(PictureWord("Total", 0f, 0f, 0.4f, 0.1f), PictureWord("12.50", 0.5f, 0f, 0.9f, 0.1f)),
+                listOf(PictureWord("Thanks", 0f, 0.2f, 0.5f, 0.3f)),
+            ),
+        )
+        assertEquals("Total 12.50\nThanks", textOf(words, words.indices))
+        val boxes = words.map { it.word.on(Rect(0f, 0f, 1000f, 1000f)) }
+        assertEquals(1 to 0f, nearest(boxes, Offset(700f, 50f)))
+        assertEquals(2, nearest(boxes, Offset(100f, 320f))?.first)
     }
 
     @Test fun noIndexMeansNoTextButton() = runBlocking {

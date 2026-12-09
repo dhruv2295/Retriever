@@ -13,10 +13,16 @@ extension AppModel {
             _ = download.state
         } onChange: { [weak self] in
             Task { @MainActor in
-                // A finished download makes the model present; core says so once it looks again.
-                try? await self?.services?.retriever.refreshSetUp()
-                self?.advance()
-                self?.watchDownload()
+                guard let self, let download = self.services?.download else { return }
+                // A finished download makes the model present; core says so once it looks again. `.ready` lands a moment
+                // after `.verifying`, often while core still looks, so look again until the state holds still.
+                var seen: ModelDownload.State
+                repeat {
+                    seen = download.state
+                    try? await self.services?.retriever.refreshSetUp()
+                    self.advance()
+                } while download.state != seen
+                self.watchDownload()
             }
         }
     }
@@ -43,8 +49,10 @@ extension AppModel {
         default: break
         }
         // Only on screen: iOS refuses the graphics chip in the background, so a tune there would settle on the
-        // processor for good. Coming back to the front calls advance() again.
-        guard !textOnly, active, tune != .running, tune == .idle || tuneLeft, !modelMissing, services.retriever.setUpNow?.boolValue != true
+        // processor for good. Coming back to the front calls advance() again. Core's own flags: `modelMissing` only follows
+        // them at the next snapshot, after a download's refreshSetUp() has already called here.
+        guard !textOnly, active, tune != .running, tune == .idle || tuneLeft, (services.retriever.modelMissing.value as? Bool) == false,
+              services.retriever.setUpNow?.boolValue != true
         else { return }
         Task { await runTune() }
     }

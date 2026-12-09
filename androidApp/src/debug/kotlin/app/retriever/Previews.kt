@@ -72,7 +72,6 @@ import app.retriever.viewer.GoToPageDialog
 import app.retriever.viewer.MatchPill
 import app.retriever.viewer.MomentChips
 import app.retriever.viewer.PdfPageFrame
-import app.retriever.viewer.PhotoTextContent
 
 // Android Studio previews of the redesigned screens, over realistic sample files. Debug only: they never ship, and the
 // sample words here are not UI copy.
@@ -385,30 +384,6 @@ private fun PdfSearchAndStepperPreview() = PreviewTheme {
         }
     }
     GoToPageDialog(12, onDismiss = {}, onGo = {})
-}
-
-private val RECEIPT = """
-    |BLUE TOKAI COFFEE ROASTERS
-    |12th Main, Indiranagar, BLR
-    |Bill #4471      28/11/2026 09:42
-    |2 x Cappuccino           460.00
-    |1 x Almond croissant     280.00
-    |TOTAL (INR)            1,113.00
-    |Paid by UPI  ref 6331 2047 8812
-    |Thank you! Visit again :)
-""".trimMargin()
-
-@OptIn(ExperimentalMaterial3Api::class)
-@PreviewLightDark
-@Composable
-private fun PhotoOcrSheetPreview() = PreviewTheme(dark = true) {
-    // The photo viewer is always dark; the sheet is drawn in place.
-    Surface(shape = BottomSheetDefaults.ExpandedShape, color = BottomSheetDefaults.ContainerColor, tonalElevation = BottomSheetDefaults.Elevation) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            BottomSheetDefaults.DragHandle()
-            PhotoTextContent(RECEIPT, onCopy = {})
-        }
-    }
 }
 
 @PreviewLightDark

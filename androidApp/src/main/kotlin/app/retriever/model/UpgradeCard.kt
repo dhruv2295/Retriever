@@ -107,8 +107,7 @@ fun UpgradeCard(ui: UpgradeUi, actions: UpgradeActions, modifier: Modifier = Mod
                 UpgradeStage.MEANING -> ui.progress?.let { p ->
                     Text(Words.addingMeaning(p), style = MaterialTheme.typography.bodyMedium.tabular())
                     if (Words.meaningCounted(p)) {
-                        val read = p.contentRead.coerceAtLeast(1)
-                        val fraction = ((p.contentRead - p.meaningWaiting).toFloat() / read).coerceIn(0f, 1f)
+                        val fraction = (p.meaningDone.toFloat() / p.meaningTotal.coerceAtLeast(1)).coerceIn(0f, 1f)
                         LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                     }
                 }

@@ -104,6 +104,32 @@ class TasteScopeTest {
         r.release()
     }
 
+    /**
+     * A session that ended while the model downloaded: on battery, setup's file still gets search by description, alone,
+     * even from a heads-only caller. Its later part and the other file's first read wait for the charger.
+     */
+    @Test
+    fun setupFilesGetSearchByDescriptionOnBatteryAndTheRestWaitsForTheCharger() = test {
+        val store = newStore(sig).also { it.setProfile(PROFILE) }
+        val planned = docs.first()
+        val outside = docs.last()
+        store.upsertFiles(listOf(planned, outside))
+        val id = store.fileByUri(planned.uri)!!.id
+        store.setTaste(listOf(id))
+        // The later part first in the tail page's order, so only the page's own filter keeps it back.
+        store.replaceChunks(id, listOf(Store.NewChunk(2, LATER + "p. 2", null, null), Store.NewChunk(1, "", "Words read before the model came", null)))
+        val extractor = FakeExtractor(pieces)
+        val r = testRetriever(store, listOf(planned, outside), extractor, monitor = FakeMonitor(DeviceState(8.0, false, 60, Thermal.NONE)))
+        r.commitScope()
+        r.refreshSetUp()
+        assertEquals(null, r.readingBlocker(), "setup's file takes the tune's rule")
+        assertEquals(NextRun.WHEN_CHARGING, r.indexBatch(1.minutes, deepen = false))
+        assertEquals(listOf(LATER + "p. 2" to 0), store.tailChunksIn(listOf(id)).map { it.locator to it.attempts }, "the later part waits, untried")
+        assertEquals(emptyList(), extractor.names, "nothing else is read")
+        assertEquals(FileState.PENDING, store.fileByUri(outside.uri)!!.state)
+        assertEquals(StopReason.UNPLUGGED, r.readingBlocker())
+    }
+
     @Test
     fun pendingCountsPerKindIncludeOnlyTheRemainingPlan() = test {
         val store = newStore(sig)
