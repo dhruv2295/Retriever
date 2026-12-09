@@ -9,21 +9,19 @@
 <link rel="icon" href="media/icon.png">
 <link rel="apple-touch-icon" href="media/icon.png">
 <link rel="stylesheet" href="style.css">
-<meta name="theme-color" content="#faf4e6" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1b1712" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fdf3e6">
 <meta name="apple-itunes-app" content="app-id=6829902478">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://dhruv2295.github.io/Retriever/">
 <meta property="og:title" content="Retriever: offline AI file explorer for Android and iPhone">
 <meta property="og:description" content="Search photos, screenshots, PDFs and videos on your phone by describing them. Free, open source, and it works offline.">
-<meta property="og:image" content="https://dhruv2295.github.io/Retriever/media/icon.png">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://dhruv2295.github.io/Retriever/media/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
 </head>
 <body>
-<div class="wrap">
 
-<header class="top">
-  <a href="./"><img src="media/icon.png" width="36" height="36" alt=""> Retriever</a>
+<header class="wrap top">
+  <a class="brand" href="./"><img src="media/icon.png" width="40" height="40" alt=""> Retriever</a>
   <nav>
     <a href="https://github.com/dhruv2295/Retriever/blob/main/docs/how-it-works.md">How it works</a>
     <a href="https://github.com/dhruv2295/Retriever">GitHub</a>
@@ -33,111 +31,157 @@
 <main>
 
 <div class="hero">
-  <div>
-    <h1>An offline AI file explorer that finds photos, screenshots, PDFs and videos when you describe them</h1>
-    <p class="lede">Type “electricity bill from March”, “whiteboard from Monday's meeting” or “the moment the cake
-      comes out”. Retriever searches the words inside your files, the text in your photos and screenshots, and what
-      your pictures and videos show. It runs on your Android phone, iPhone or iPad, with no account and no cloud.</p>
+  <div class="wrap">
+    <h1>Search photos, screenshots, PDFs and videos by describing them<span class="vh">.</span>
+      <span class="sub">The offline AI file explorer for Android and iPhone</span></h1>
+    <p class="lede">Type “electricity bill from March” or “the moment the cake comes out”. Retriever searches the
+      words inside your files, the text in your photos and screenshots, and what your pictures and videos show, all on
+      your phone, with no account and no cloud.</p>
     <div class="stores">
-      <a class="store" href="https://play.google.com/store/apps/details?id=app.retriever"><small>Get it on</small> Google Play</a>
-      <a class="store" href="https://apps.apple.com/app/id6829902478"><small>Download on the</small> App Store</a>
+      <a href="https://play.google.com/store/apps/details?id=app.retriever"><img src="media/google-play-badge.png"
+        width="564" height="168" alt="Get it on Google Play"></a>
+      <a href="https://apps.apple.com/app/id6829902478"><img src="media/app-store-badge.svg"
+        width="120" height="40" alt="Download on the App Store"></a>
     </div>
-    <p class="note">Free, with no ads and no account. Open source under the Apache License 2.0.</p>
+    <p class="fine">Free, with no ads and no account. Open source under the Apache License 2.0.</p>
   </div>
-  <figure>
-    <img src="media/demo.gif" width="320" height="713"
-      alt="Searching “delicious food” finds a biryani photo; “rental agreement” opens the PDF at the matching page">
-    <figcaption>The demo runs on a sample library, not a real one.
-      <a href="https://youtu.be/C73lFjjDEcA">Watch the 20-second video</a>.</figcaption>
+  <figure class="hero-art">
+    <img src="media/hero.webp" srcset="media/hero-1200.webp 1200w, media/hero.webp 2000w" sizes="100vw"
+      width="2000" height="857" fetchpriority="high"
+      alt="Retriever's golden retriever mascot sitting between two piles of photos, videos and documents, holding up the one photo it found">
   </figure>
 </div>
 
 <section>
-  <h2>Search photos, screenshots, documents and videos in one place</h2>
-  <p>Photo search and file search in one place. Describe what you remember instead of guessing a file name. Results
-    open straight at the matching page of a document or the matching moment in a video.</p>
-  <div class="grid">
-    <div class="card">
-      <h3>Find by describing it</h3>
+  <div class="wrap">
+    <div class="intro">
+      <h2>One search for photos, screenshots, documents and videos</h2>
+      <p>Photo search and file search in one place. Describe what you remember instead of guessing a file name.
+        Results open straight at the matching page of a document or the matching moment in a video.</p>
+    </div>
+    <div class="shots">
+      <img src="media/screen-1.webp" width="540" height="1080" loading="lazy"
+        alt="Find a photo by describing it: searching “dog playing on grass” shows photos of a golden retriever on a lawn">
+      <img src="media/screen-2.webp" width="540" height="1080" loading="lazy"
+        alt="Search the text in screenshots and photos: “shop receipt total” finds receipts and payment screenshots">
+      <img src="media/screen-3.webp" width="540" height="1080" loading="lazy"
+        alt="Search inside PDFs and documents: “rental agreement” finds a rental agreement PDF at page 1">
+      <img src="media/screen-4.webp" width="540" height="1080" loading="lazy"
+        alt="Photos, videos, screenshots and files in one place: the Home screen with recent photos and Browse categories">
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap split">
+    <figure class="phone">
+      <img src="media/demo.gif" width="320" height="713" loading="lazy"
+        alt="Searching “delicious food” finds a biryani photo; “rental agreement” opens the PDF at the matching page">
+      <figcaption>The demo runs on a sample library, not a real one.
+        <a href="https://youtu.be/C73lFjjDEcA">Watch the 20-second video</a>.</figcaption>
+    </figure>
+    <div>
+      <h2>Find it by describing it</h2>
       <p>EmbeddingGemma 2, Google's open AI model, runs on your phone and understands what your photos, documents and
-        videos show, so “flight tickets for the trip” finds the booking even when the file is called Document_04.pdf.</p>
-    </div>
-    <div class="card">
-      <h3>Search screenshots and text in photos</h3>
-      <p>Retriever reads the text in your images, so you can search screenshots by the words in them: a code someone
-        sent, a recipe, a chat, a bill, a sign.</p>
-    </div>
-    <div class="card">
-      <h3>Search inside documents</h3>
-      <p>Find PDFs, Word documents, spreadsheets, presentations, ebooks and text files by what they say, not only
-        their names. Handy for downloads with meaningless names.</p>
-    </div>
-    <div class="card">
-      <h3>Similar photos and duplicates</h3>
-      <p>Start from any photo and find others like it, or see the files you have saved more than once.</p>
-    </div>
-    <div class="card">
-      <h3>People, if you want it</h3>
-      <p>Group photos of the same person and find them by name. Off unless you turn it on; faces are read on your phone
-        and never leave it.</p>
-    </div>
-    <div class="card">
-      <h3>Filters and saved searches</h3>
-      <p>Narrow results by date or folder, and save the searches you run often.</p>
-    </div>
-  </div>
-</section>
-
-<section>
-  <h2>A file explorer with search built in</h2>
-  <p>Browse your photos, videos, screenshots and folders as well as searching them. Open a folder to see its
-    subfolders and files, switch between a list and a grid, sort them, and search just that folder. Star the files you
-    come back to.</p>
-  <p>From a file you can rename it, share it or delete it, and Retriever never deletes anything without asking you
-    first. It doesn't move or copy files.</p>
-  <p>Markdown, HTML, CSV, JSON and code files open in a readable view, with find in the document. On Android you can
-    also search Retriever from the system file picker when you attach a file in another app.</p>
-</section>
-
-<section>
-  <h2>Private by design</h2>
-  <p>Your files, your searches and the search index stay on your phone. There is no account and no server, and
-    nothing you search is sent anywhere. The search model is downloaded once (about 388 MB, on Wi-Fi) and then works
-    offline. Searching by file name, document text and text in images works before the download finishes.</p>
-  <p>You choose what it can search. On Android, allow all files, or only photos and videos, only selected photos, or
-    only the folders you pick. On iPhone and iPad, allow all your photos or only the ones you select, and add folders
-    from the Files app.</p>
-  <p>Read the full <a href="privacy.html">privacy policy</a>.</p>
-</section>
-
-<section>
-  <h2>What you need</h2>
-  <div class="grid">
-    <div class="card">
-      <h3>Android</h3>
-      <p>Android 11 or later on a 64-bit phone. Search by description needs at least 4 GB of RAM. Retriever keeps
-        reading your files while you use other apps, with a notification that shows how far it has got, and you can
-        pause it any time.</p>
-    </div>
-    <div class="card">
-      <h3>iPhone and iPad</h3>
-      <p>iOS 17 or later. Retriever reads new files while it is open, and carries on in the background when iOS gives
-        it time.</p>
+        videos show, so “flight tickets for the trip” finds the booking even when the file is called
+        Document_04.pdf.</p>
+      <dl class="features">
+        <div>
+          <dt>Text in screenshots and photos</dt>
+          <dd>Search screenshots by the words in them: a code someone sent, a recipe, a chat, a bill, a sign.</dd>
+        </div>
+        <div>
+          <dt>Inside documents</dt>
+          <dd>PDFs, Word documents, spreadsheets, presentations, ebooks and text files, found by what they say.</dd>
+        </div>
+        <div>
+          <dt>Similar photos and duplicates</dt>
+          <dd>Start from any photo and find others like it, or see files you have saved more than once.</dd>
+        </div>
+        <div>
+          <dt>People, if you want it</dt>
+          <dd>Group photos of the same person and find them by name. Off unless you turn it on.</dd>
+        </div>
+        <div>
+          <dt>Filters and saved searches</dt>
+          <dd>Narrow results by date or folder, and save the searches you run often.</dd>
+        </div>
+        <div>
+          <dt>Before the download, too</dt>
+          <dd>File names, document text and text in images are searchable while the model downloads.</dd>
+        </div>
+      </dl>
     </div>
   </div>
 </section>
 
+<section class="band amber">
+  <div class="wrap cols">
+    <h2>A file explorer with search built in</h2>
+    <div>
+      <p>Browse your photos, videos, screenshots and folders as well as searching them. Open a folder to see its
+        subfolders and files, switch between a list and a grid, sort them, and search just that folder. Star the
+        files you come back to.</p>
+      <p>From a file you can rename it, share it or delete it, and Retriever never deletes anything without asking
+        you first. It doesn't move or copy files.</p>
+      <p>Markdown, HTML, CSV, JSON and code files open in a readable view, with find in the document. On Android you
+        can also search Retriever from the system file picker when you attach a file in another app.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band night">
+  <div class="wrap">
+    <h2>Private by design</h2>
+    <p>Your files, your searches and the search index stay on your phone. There is no account and no server, and
+      nothing you search is sent anywhere. The search model is downloaded once (about 388 MB, on Wi-Fi) and then
+      works offline.</p>
+    <p>You choose what it can search. On Android, allow all files, or only photos and videos, only selected photos,
+      or only the folders you pick. On iPhone and iPad, allow all your photos or only the ones you select, and add
+      folders from the Files app.</p>
+    <p><a href="privacy.html">Read the privacy policy</a></p>
+  </div>
+</section>
+
 <section>
-  <h2>Open source</h2>
-  <p>Retriever is free and open source under the Apache License 2.0, with one Kotlin Multiplatform core behind native
-    Android and iOS apps. Read <a href="https://github.com/dhruv2295/Retriever/blob/main/docs/how-it-works.md">how it
-    works</a>, with benchmarks from real phones, or browse <a href="https://github.com/dhruv2295/Retriever">the code
-    on GitHub</a>.</p>
+  <div class="wrap">
+    <h2>What you need</h2>
+    <div class="needs">
+      <div>
+        <h3>Android</h3>
+        <p>Android 11 or later on a 64-bit phone. Search by description needs at least 4 GB of RAM. Retriever keeps
+          reading your files while you use other apps, with a notification that shows how far it has got, and you
+          can pause it any time.</p>
+      </div>
+      <div>
+        <h3>iPhone and iPad</h3>
+        <p>iOS 17 or later. Retriever reads new files while it is open, and carries on in the background when iOS
+          gives it time.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="close">
+  <div class="wrap">
+    <img class="mascot" src="media/icon.png" width="112" height="112" alt="">
+    <h2>Free and open source</h2>
+    <p>Retriever is free under the Apache License 2.0, with one Kotlin Multiplatform core behind native Android and
+      iOS apps. Read <a href="https://github.com/dhruv2295/Retriever/blob/main/docs/how-it-works.md">how it
+      works</a>, with benchmarks from real phones, or browse <a href="https://github.com/dhruv2295/Retriever">the
+      code on GitHub</a>.</p>
+    <div class="stores">
+      <a href="https://play.google.com/store/apps/details?id=app.retriever"><img src="media/google-play-badge.png"
+        width="564" height="168" loading="lazy" alt="Get it on Google Play"></a>
+      <a href="https://apps.apple.com/app/id6829902478"><img src="media/app-store-badge.svg"
+        width="120" height="40" loading="lazy" alt="Download on the App Store"></a>
+    </div>
+  </div>
 </section>
 
 </main>
 
-<footer>
+<footer class="wrap">
   <nav>
     <a href="privacy.html">Privacy policy</a>
     <a href="https://github.com/dhruv2295/Retriever/blob/main/docs/how-it-works.md">How it works</a>
@@ -147,6 +191,5 @@
   This site sets no cookies and runs no analytics.
 </footer>
 
-</div>
 </body>
 </html>
