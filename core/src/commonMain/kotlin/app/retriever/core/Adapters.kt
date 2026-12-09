@@ -38,8 +38,8 @@ interface Extractor {
     suspend fun ready(): Boolean = true
 
     /**
-     * The first pass's read while the model is there to deepen later: a photo's image ([imageFirst]), a video's one moment
-     * and a scanned PDF's first [PDF_HEAD_OCR_PAGES] pages, the rest left as [later] placeholders. By default, the whole file now.
+     * The first pass's read while the model is there to deepen later: a video's one moment and a scanned PDF's first
+     * [PDF_HEAD_OCR_PAGES] pages, the rest left as [later] placeholders. By default, the whole file now.
      */
     suspend fun extractHead(file: SourceFile, profile: DeviceProfile): List<Piece> = extract(file, profile)
 

@@ -58,11 +58,15 @@ Here is where one photo's time went on both phones:
 | Tag objects (labels) | 87 ms | *(included above)* | No |
 | Embed image | ~180 ms (NPU) | ~480 ms (GPU) | Yes |
 | **Single-pass sustained pace** | **~85 photos/min** | **~43 photos/min** *(~1.4 s/photo charging)* | — |
-| **Pass 1 ("meaning first")** | **~350 photos/min** | *(skips OCR & labels on pass 1; GPU embed only)* | — |
+| **Pass 1 ("meaning first", 1.0.3–1.1.0)** | **~350 photos/min** | *(skipped OCR & labels on pass 1; GPU embed only)* | — |
 
-### Meaning first (~4× sooner to useful search)
+### Meaning first (1.0.3–1.1.0)
 
-The image vector never used the OCR text or tags. Splitting photos into two passes — embed newest-first, then run OCR and labels right after — pushed pass 1 on the Fold from **~85 to ~350 photos a minute** (decoding the next photo overlaps with NPU embedding, bringing sustained wall time to ~170 ms/photo). On non-NPU phones like the Pixel 8 Pro, where CPU extraction alone took ~800 ms/photo, deferring OCR and labels cuts out the slowest step of the first pass too. Total time to "fully done" barely moves, but search by description is ready hours sooner.
+The image vector never used the OCR text or tags. Splitting photos into two passes — embed newest-first, then run OCR and labels once every file had its first read — pushed pass 1 on the Fold from **~85 to ~350 photos a minute** (decoding the next photo overlaps with NPU embedding, bringing sustained wall time to ~170 ms/photo). On non-NPU phones like the Pixel 8 Pro, where CPU extraction alone took ~800 ms/photo, deferring OCR and labels cut out the slowest step of the first pass too. Total time to "fully done" barely moved, but search by description was ready hours sooner.
+
+### Words back in the first pass
+
+The split had a cost: a photo's words waited for the whole library. On the Fold (about 23,500 photos and 1,900 videos), the newest photo's text stayed unsearchable, and its Text button hidden, until every photo and video had its first read, hours after install. Now a photo is read whole again: one decode feeds the OCR, the labels and the model's image, and on a GPU or NPU the next photo's decode and OCR run while the current one embeds. A photo's words are searchable as soon as the photo is; words an older version left queued are still read once every file has had its first read. Search by description takes longer to cover the whole library than at 350 photos a minute; the trade is that every photo it covers can also be found by the words in it.
 
 ### My own heat rule was the bottleneck
 

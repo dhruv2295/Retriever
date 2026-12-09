@@ -27,7 +27,7 @@ Runs Google's [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2)
 | Shared core (`core/`) | Kotlin Multiplatform: indexing pipeline, hybrid search, thermal/battery rules, localization |
 | Native UI | Jetpack Compose Material 3 (Android, Koin) · SwiftUI (iOS, Kotlin/Native framework) |
 | Index | SQLite (SQLDelight): FTS4 + 256-dim `int8` Matryoshka vectors with a custom Kotlin/C dot-product kernel |
-| Acceleration | NPU on Snapdragon 8 Gen 2 – 8 Elite Gen 5 (`SM8550`–`SM8850`: 2.0–2.7× faster embeds than GPU, 6–14 ms query embeds), Pixel Tensor G5/G6 (Pixel 11 Pro Fold: ~350 photos/min pass 1), Dimensity 9400/9500; auto-tuned GPU/CPU elsewhere |
+| Acceleration | NPU on Snapdragon 8 Gen 2 – 8 Elite Gen 5 (`SM8550`–`SM8850`: 2.0–2.7× faster embeds than GPU, 6–14 ms query embeds), Pixel Tensor G5/G6 (Pixel 11 Pro Fold: ~180 ms image embeds), Dimensity 9400/9500; auto-tuned GPU/CPU elsewhere |
 
 See **[docs/how-it-works.md](docs/how-it-works.md)** for Snapdragon device benchmarks (Galaxy S23–S26), real-library measurements (Pixel 11 Pro Fold, Pixel 8 Pro, iPhone 12 mini), and engineering trade-offs.
 

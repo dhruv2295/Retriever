@@ -49,7 +49,6 @@ import app.retriever.core.cutShort
 import app.retriever.core.decodeText
 import app.retriever.core.docFormat
 import app.retriever.core.fitSize
-import app.retriever.core.imageFirst
 import app.retriever.core.imageWithText
 import app.retriever.core.joinStrips
 import app.retriever.core.later
@@ -211,9 +210,7 @@ class AndroidExtractor(private val context: Context, private val log: MediaLog) 
         val maxChars = chunkChars(profile.maxTokens)
         val ctx = currentCoroutineContext()
         return when (file.kind) {
-            // A screenshot's words are what it holds, so they come first; a photo's wait for the first pass's end.
-            Kind.PHOTO if head -> traced("pic.decode") { ImageBytes.jpeg(context, uri, EMBED_PX) }?.let { imageFirst(it) }.orEmpty()
-
+            // A photo's words come with its first read, so they are searchable as soon as the photo is.
             Kind.PHOTO, Kind.SCREENSHOT -> picture(uri, maxChars, file.kind == Kind.PHOTO)
 
             Kind.PDF -> pdf(uri, maxChars, if (head) PDF_HEAD_OCR_PAGES else PDF_OCR_PAGES)

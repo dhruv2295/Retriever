@@ -429,12 +429,12 @@ const val LATER = "later:"
 fun later(locator: String) = Piece(LATER + locator, emptyList(), null)
 
 /**
- * The [later] locator of a photo's words and labels, read once the first pass has no files left rather than in the deepen
- * pass. The image vector never used them, so a photo has search by description from its image alone.
+ * The [later] locator of a photo's words and labels, which older versions left for after the first pass. A photo is read
+ * whole now; the placeholders those versions stored are still read once the first pass has no files left.
  */
 const val WORDS = "words"
 
-/** A photo's first read while the model is here: its image as the model embeds it, its [WORDS] after. */
+/** A photo's first read as older versions stored it: its image as the model embeds it, its [WORDS] after. */
 fun imageFirst(jpeg: ByteArray) = listOf(Piece("", listOf(Part.Image(jpeg)), null), later(WORDS))
 
 /**

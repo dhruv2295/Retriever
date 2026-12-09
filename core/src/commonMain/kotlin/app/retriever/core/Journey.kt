@@ -45,8 +45,8 @@ data class Journey(
 /**
  * [phase], [facesNext] and [photoWords]: decide's own, so the stage it calls running is the one its count is for (faces, once
  * begun, run ahead of new files, a stop included). [facesLeft]: null while unknown (the count waits until every file is
- * processed, Retriever.readingStatus). Text-only phones read photos' words in the first pass, and a library without photos
- * ([photos] false) has none to read, so neither has a words stage. The long files' rest shows only while some file has later
+ * processed, Retriever.readingStatus). A photo's words come with its first read, so the words stage shows only while words an
+ * older version left for later wait (never on a text-only phone or without photos). The long files' rest shows only while some file has later
  * parts, or files still to process may: a phone with none stops counting it once its first pass is done.
  */
 internal fun journey(
@@ -72,7 +72,7 @@ internal fun journey(
     val restMayCome = progress.laterPasses > 0 || progress.waiting > 0 || progress.rereads > 0 || progress.meaningWaiting > 0 || !progress.counted
     val stages = Stage.entries.filter {
         when (it) {
-            Stage.WORDS -> photos && !textOnly
+            Stage.WORDS -> photos && !textOnly && progress.wordsWaiting > 0
             Stage.REST -> restMayCome
             else -> true
         }

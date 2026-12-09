@@ -400,7 +400,7 @@ class StatusLineTest {
     /** One journey: each stage done, now or next from the same counts, numbered over the stages that apply here. */
     @Test fun theStagesReadAsOneJourney() {
         fun states(s: ReadingStatus) = s.journey?.rows.orEmpty().joinToString(" ") { "${it.stage}:${it.state}" }
-        // Mid-stage 2: every photo has search by description, their words are read now.
+        // Words an older version left for later: read now that every photo has search by description.
         val words = ReadingPolicy.decide(ReadingProgress(read = 20, wordsWaiting = 12, laterPasses = 15), null, true, true, android)
         assertEquals("NAMES:DONE MEANING:DONE WORDS:NOW PEOPLE:OFF REST:NEXT", states(words))
         assertEquals("Step 2 of 3", words.journey?.step, "People off is optional, not a step")
@@ -411,8 +411,9 @@ class StatusLineTest {
         val paused = ReadingPolicy.decide(ReadingProgress(read = 20, wordsWaiting = 12), StopReason.HOT, false, false, android, peopleOn = true)
         assertEquals("NAMES:DONE MEANING:DONE WORDS:NOW PEOPLE:NEXT", states(paused))
         assertEquals("Step 2 of 3", paused.journey?.step)
+        // A photo's words come with its first read, so with none left over there is no words step.
         val faces = ReadingPolicy.decide(ReadingProgress(read = 20), null, true, false, android, faces = FacesProgress(2, 8), peopleOn = true)
-        assertEquals("Step 3 of 3", faces.journey?.step)
+        assertEquals("Step 2 of 2", faces.journey?.step)
         // Faces begun run ahead of new files, a stop included: the step is People's, as the count is.
         val facesHeld = ReadingPolicy.decide(
             ReadingProgress(read = 20, scheduled = 5),
@@ -424,13 +425,13 @@ class StatusLineTest {
             facesStarted = true,
             peopleOn = true,
         )
-        assertEquals("NAMES:DONE MEANING:NEXT WORDS:DONE PEOPLE:NOW REST:NEXT", states(facesHeld))
+        assertEquals("NAMES:DONE MEANING:NEXT PEOPLE:NOW REST:NEXT", states(facesHeld))
         assertEquals(Words.facesOf(2, 10), facesHeld.count)
         // The model still to come: files are read for their words first and step 1 lasts until descriptions are added; their
         // later parts may still come, so the long-files step stays.
         val noModel = ReadingPolicy.decide(ReadingProgress(read = 20, meaningWaiting = 20), null, true, false, android)
-        assertEquals("NAMES:DONE MEANING:NOW WORDS:NEXT PEOPLE:OFF REST:NEXT", states(noModel))
-        assertEquals("Step 1 of 3", noModel.journey?.step)
+        assertEquals("NAMES:DONE MEANING:NOW PEOPLE:OFF REST:NEXT", states(noModel))
+        assertEquals("Step 1 of 2", noModel.journey?.step)
         // Photos left out of processing have no words to read.
         val noPhotos = ReadingPolicy.decide(ReadingProgress(read = 20, scheduled = 5), null, true, true, android, photosExcluded = true)
         assertEquals("NAMES:DONE MEANING:NOW PEOPLE:OFF REST:NEXT", states(noPhotos))
@@ -444,19 +445,18 @@ class StatusLineTest {
     /** The journey as lived: the first sighting seeds silently, a newly finished stage gets one note, new files aren't step 1. */
     @Test fun aJourneyRemembersItsFinishedStages() {
         fun journey(progress: ReadingProgress) = ReadingPolicy.decide(progress, null, true, true, android).journey ?: Journey(emptyList())
-        val (_, seeded) = journey(ReadingProgress(read = 20, wordsWaiting = 12, laterPasses = 3)).remembered(Prefs(), peopleOffered = false)
-        assertEquals(setOf(Stage.NAMES, Stage.MEANING), seeded?.stagesDone)
+        val (_, seeded) = journey(ReadingProgress(read = 20, scheduled = 12, laterPasses = 3)).remembered(Prefs(), peopleOffered = false)
+        assertEquals(setOf(Stage.NAMES), seeded?.stagesDone)
         assertNull(seeded?.stageNote, "an update fires no note")
         val restLeft = journey(ReadingProgress(read = 20, laterPasses = 3))
         val (shown, noted) = restLeft.remembered(seeded ?: Prefs(), peopleOffered = false)
-        assertEquals(listOf(Stage.WORDS, Stage.WORDS), listOf(noted?.stageNote, shown.note))
+        assertEquals(listOf(Stage.MEANING, Stage.MEANING), listOf(noted?.stageNote, shown.note))
         assertTrue(shown.rows.none { it.stage == Stage.PEOPLE }, "no Turn on where People can't work")
         val dismissed = (noted ?: Prefs()).copy(stageNote = null)
         assertNull(restLeft.remembered(dismissed, peopleOffered = false).second, "Got it sticks")
         val newPhoto = journey(ReadingProgress(read = 20, scheduled = 1)).remembered(dismissed, peopleOffered = true).first
         assertEquals(Words.strings.newFiles, newPhoto.step)
         assertTrue(newPhoto.segments.isEmpty(), "no step indicator beside new files")
-        assertEquals(StageState.DONE, newPhoto.rows.first { it.stage == Stage.WORDS }.state, "a finished stage stays ticked")
         // All done is the one celebration: the last stage's note is dropped, and the long files' rest counts as finished.
         val (allDone, finished) = journey(ReadingProgress(read = 20)).remembered(noted ?: Prefs(), peopleOffered = false)
         assertEquals(null to null, allDone.note to finished?.stageNote)

@@ -22,9 +22,7 @@ class IosExtractor(private val native: NativeExtractor) : Extractor {
         val uri = file.uri
         val maxChars = chunkChars(profile.maxTokens)
         return when (file.kind) {
-            // A screenshot's words are what it holds, so they come first; a photo's wait for the first pass's end.
-            Kind.PHOTO if head -> photoHead(uri)
-
+            // A photo's words come with its first read, so they are searchable as soon as the photo is.
             Kind.PHOTO, Kind.SCREENSHOT -> photo(uri, maxChars)
 
             Kind.PDF -> pdf(uri, maxChars, if (head) PDF_HEAD_OCR_PAGES else PDF_OCR_PAGES)
@@ -71,13 +69,6 @@ class IosExtractor(private val native: NativeExtractor) : Extractor {
         currentCoroutineContext().ensureActive()
         // A failed try, not an empty photo: the engine counts it and tries again, so an iCloud photo waits for Wi-Fi.
         return pieces ?: throw noImageYet()
-    }
-
-    /** The image alone at the model's size, its words left for later ([imageFirst]); a missing image fails as [photo]'s. */
-    private suspend fun photoHead(uri: String): List<Piece> {
-        val jpeg = autoreleasepool { native.imageJpeg(uri, EMBED_PX)?.toByteArray() }
-        currentCoroutineContext().ensureActive()
-        return imageFirst(jpeg ?: throw noImageYet())
     }
 
     private fun noImageYet() = IllegalStateException("no image to read yet (an iCloud photo waits for Wi-Fi)")
