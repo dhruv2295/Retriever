@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retriever privacy policy</title>
+<meta name="description" content="Retriever searches your files on your device. No account, no server, no advertising, analytics or tracking.">
+<link rel="canonical" href="https://dhruv2295.github.io/Retriever/privacy.html">
+<link rel="icon" href="media/icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <a href="./"><img src="media/icon.png" width="36" height="36" alt=""> Retriever</a>
+</header>
+
+<main class="policy">
+<!-- Same text as PRIVACY.md in the repo root: change both together. -->
+<h1>Retriever privacy policy</h1>
+
+<p>Effective 25 November 2026.</p>
+
+<p>Retriever finds photos, screenshots, videos and documents on your device by their names, contents or a description.
+It is published on Google Play by Dhruv Gupta and on the App Store by GlitchVerse Technologies ("we").</p>
+
+<h2>The short version</h2>
+
+<p>Retriever reads your files on your device, builds its search index on your device, and answers your searches on your
+device. We don't run a server for Retriever, there is no account, and the app contains no advertising, analytics or
+tracking. We never receive your files, your searches or anything derived from them. The only data that leaves the
+device is described under "When Retriever uses the network" below.</p>
+
+<h2>What Retriever reads, and where it stays</h2>
+
+<ul>
+<li><strong>Files you let it read.</strong> With the access you grant (all files, photos and videos only, selected photos, or folders
+  you pick), Retriever reads file names, dates and contents to index them.</li>
+<li><strong>What it derives.</strong> Text in documents, text recognised in images (OCR), labels describing photos, and numeric
+  "embeddings" of documents, photos and frames sampled from videos, used for search by description, are computed on
+  the device and stored in the app's private storage.</li>
+<li><strong>People recognition (off unless you turn it on).</strong> When enabled, Retriever detects faces in your photos and stores
+  numeric face descriptors on the device so it can group photos of the same person. Turning it off deletes them. They
+  are never uploaded.</li>
+<li><strong>Your searches</strong> are processed on the device and are not sent anywhere.</li>
+<li><strong>Settings and starred files</strong> are kept in the app's storage. Android may include them in your device backup (which
+  you control in system settings); the search index and the downloaded model are excluded from backups.</li>
+</ul>
+
+<p>Uninstalling Retriever deletes everything it stored. You can also clear its data from the system app settings.</p>
+
+<h2>When Retriever uses the network</h2>
+
+<ul>
+<li><strong>Search model download.</strong> Search by description needs a model of several hundred megabytes, downloaded from
+  Hugging Face (huggingface.co) when you choose to. Like any download, this request reveals your IP address and device type to
+  Hugging Face, under its own privacy policy. Retriever sends nothing else.</li>
+<li><strong>ML Kit models.</strong> On Android, Google Play services downloads ML Kit's text-recognition and image-labeling models
+  at install (and the face-detection model if you turn People on), and may download additional text-recognition models
+  for some scripts (for example Chinese, Japanese and Korean). Google handles those downloads under its own privacy
+  policy.</li>
+<li><strong>Google ML Kit diagnostics.</strong> Retriever uses Google Play services' ML Kit on the device for text recognition, photo
+  labels and optional face detection. Those modules run inside Google Play services, which may send Google diagnostics
+  about them: device model and OS version, app name and version, a per-installation identifier, timings and error codes,
+  encrypted in transit and not shared with third parties. Never your images, text or files.</li>
+<li><strong>Rating prompt.</strong> After you open a few search results, Retriever asks the system to offer a store rating. Google Play
+  (Android) or Apple (iOS) shows and handles that dialog under its own privacy policy; Retriever sends it nothing.</li>
+<li><strong>Cloud files.</strong> If you open a file stored with a cloud provider (for example through the system file picker), that
+  provider may fetch it under its own terms.</li>
+</ul>
+
+<h2>Permissions</h2>
+
+<ul>
+<li><strong>All files access (Android)</strong> or <strong>photos and videos</strong> lets Retriever index the files you want to search. You can
+  grant less: only photos and videos, only selected photos, or only folders you pick.</li>
+<li><strong>Notifications</strong> show indexing progress and model downloads.</li>
+<li><strong>Running in the background</strong> (a foreground service) lets indexing continue while you use other apps; it shows a
+  notification while it runs.</li>
+<li><strong>Internet</strong> is used only for the downloads above.</li>
+</ul>
+
+<h2>Sharing and selling</h2>
+
+<p>We don't sell, share or transfer your data, because we never receive it. Google's handling of the diagnostics above is
+covered by Google's privacy policy.</p>
+
+<h2>Children</h2>
+
+<p>Retriever is not directed at children under 13, and we don't knowingly collect data from anyone.</p>
+
+<h2>Changes</h2>
+
+<p>If this policy changes, the new version will be published at the same address with a new effective date.</p>
+
+<h2>Contact</h2>
+
+<p>Questions about privacy: <a href="mailto:dhruv2295@gmail.com">dhruv2295@gmail.com</a>.</p>
+</main>
+
+<footer>
+  <nav>
+    <a href="./">Retriever home</a>
+    <a href="https://github.com/dhruv2295/Retriever">Source code</a>
+  </nav>
+</footer>
+
+</div>
+</body>
+</html>
