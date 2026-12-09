@@ -68,6 +68,10 @@ The image vector never used the OCR text or tags. Splitting photos into two pass
 
 The split had a cost: a photo's words waited for the whole library. On the Fold (about 23,500 photos and 1,900 videos), the newest photo's text stayed unsearchable, and its Text button hidden, until every photo and video had its first read, hours after install. Now a photo is read whole again: one decode feeds the OCR, the labels and the model's image, and on a GPU or NPU the next photo's decode and OCR run while the current one embeds. A photo's words are searchable as soon as the photo is; words an older version left queued are still read once every file has had its first read. Search by description takes longer to cover the whole library than at 350 photos a minute; the trade is that every photo it covers can also be found by the words in it.
 
+### Newest first, whatever the kind
+
+The queue used to read by kind: screenshots, then documents, then PDFs, then photos, videos and audio, newest first within each. On the Fold that left the newest photos behind about 1,600 PDFs, so Home's Recently added listed photos that hadn't been read and showed no text. Files are now read in Recently added's own order (when taken, else when modified), whatever their kind; files the person asks for still go first.
+
 ### My own heat rule was the bottleneck
 
 A trace of the new pipeline on the Fold showed half the photos sitting idle for 160–234 ms after finishing — almost exactly their own processing time. An earlier rule rested as long as each photo took whenever Android's thermal forecast crossed 0.85, which a charging phone hits continuously. Removing that half-speed rest (keeping only the existing pause at `SEVERE` heat or 0.95 headroom, and letting a screen-off charging phone run until the forecast itself reaches `SEVERE`) eliminated the self-inflicted stalls.

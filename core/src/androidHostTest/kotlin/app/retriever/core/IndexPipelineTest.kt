@@ -56,21 +56,18 @@ class IndexPipelineTest {
     }
 
     @Test
-    fun cheapKindsComeFirstThenPhotosThenVideosThenAudio() {
+    fun newestFilesAreReadFirstWhateverTheirKind() {
         val store = newStore()
-        store.upsertFiles(listOf(testFile("new.jpg", Kind.PHOTO, modifiedAt = 5), testFile("old.png", Kind.SCREENSHOT, modifiedAt = 1)))
-        assertEquals("old.png", store.pending(1).single().file.name)
-
-        val mixed = newStore()
-        mixed.upsertFiles(
+        store.upsertFiles(
             listOf(
-                testFile("song.mp3", Kind.AUDIO, modifiedAt = 9),
-                testFile("photo.jpg", Kind.PHOTO, modifiedAt = 1),
-                testFile("clip.mp4", Kind.VIDEO, modifiedAt = 2),
+                testFile("old.png", Kind.SCREENSHOT, modifiedAt = 1),
+                testFile("song.mp3", Kind.AUDIO, modifiedAt = 3),
+                // Copied over last but taken early: Recently added places it by when it was taken, so the queue does too.
+                testFile("photo.jpg", Kind.PHOTO, modifiedAt = 9, takenAt = 2),
+                testFile("clip.mp4", Kind.VIDEO, modifiedAt = 4),
             ),
         )
-        // A video costs seconds of frames, so the older photo goes first.
-        assertEquals(listOf("photo.jpg", "clip.mp4", "song.mp3"), mixed.pending(3).map { it.file.name })
+        assertEquals(listOf("clip.mp4", "song.mp3", "photo.jpg", "old.png"), store.pending(4).map { it.file.name })
     }
 
     @Test

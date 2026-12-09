@@ -143,7 +143,7 @@ class ExplorerApisTest {
         var clock = 0L
         val r = testRetriever(store, files, FakeExtractor(), now = { ++clock })
         fun queue() = store.pending(10).map { it.file.name }
-        assertEquals(listOf("new.txt", "old.txt", "scan.pdf"), queue())
+        assertEquals(listOf("new.txt", "scan.pdf", "old.txt"), queue())
 
         val revision = r.fileRevision.value
         r.prioritizeFile(files[1].uri)

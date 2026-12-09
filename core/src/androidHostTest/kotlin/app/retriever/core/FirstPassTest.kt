@@ -234,7 +234,7 @@ class FirstPassTest {
     @Test
     fun photosWordsFollowThePendingFilesWithoutTheDeepenPass() = runBlocking {
         val calls = mutableListOf<String>()
-        val doc = testFile("lease.docx", Kind.DOC)
+        val doc = testFile("lease.docx", Kind.DOC, modifiedAt = 3)
         val older = testFile("old.jpg", Kind.PHOTO, modifiedAt = 1)
         val newer = testFile("new.jpg", Kind.PHOTO, modifiedAt = 2)
         val extractor = object : Extractor {
