@@ -96,6 +96,7 @@ import app.retriever.ui.components.rememberPhotoKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.saket.telephoto.subsamplingimage.SubSamplingImage
@@ -144,6 +145,12 @@ fun PhotoScreen(
     val current = items[pager.currentPage]
     val settledId = "photo:${route.origin}:${items[pager.settledPage].uri}"
     LaunchedEffect(settledId) { morph?.page(route.toString(), settledId) }
+    // The key moves only when a swipe settles, long after its first frame, so the morph is already off by then.
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.isScrollInProgress }.first { it }
+        morph?.swiping()
+    }
+    DisposableEffect(morph) { onDispose { morph?.closed(route.toString()) } }
     // A tap hides the bar and the system bars, so the photo has the whole screen.
     var chrome by rememberSaveable { mutableStateOf(true) }
     ImmersiveBars(chrome)

@@ -270,6 +270,18 @@ object Thumbnails {
 class PhotoMorph(val shared: SharedTransitionScope, private val opened: () -> Pair<Any, String>?) {
     private var paged by mutableStateOf<Pair<Any, String>?>(null)
 
+    /** Set once the open viewer is swiped ([swiping]): from then its photos change hands with their tiles in place. */
+    private var swiped by mutableStateOf(false)
+
+    /**
+     * Off while a swiped viewer shows, so the next photo's tile hands its picture over without growing into it again
+     * (Compose's DynamicallyEnabledSharedElementInPagerSample); on again in the frame Back pops the viewer, so it shrinks.
+     */
+    val config = object : SharedTransitionScope.SharedContentConfig {
+        override val SharedTransitionScope.SharedContentState.isEnabled: Boolean
+            get() = !swiped || opened() == null
+    }
+
     /**
      * The picture in the open viewer, which its tile hands over; null when the tile has it. Read from the back stack
      * ([opened]: the viewer on top and the picture it opened on), so it is set in the very frame the viewer first
@@ -288,6 +300,17 @@ class PhotoMorph(val shared: SharedTransitionScope, private val opened: () -> Pa
     fun page(viewer: Any, id: String) {
         paged = viewer to id
     }
+
+    /** The open viewer's pager started moving; called before the next photo can take the key. */
+    fun swiping() {
+        swiped = true
+    }
+
+    /** [viewer] left composition: the next viewer opens on its own photo, morph on. */
+    fun closed(viewer: Any) {
+        if (paged?.first == viewer) paged = null
+        swiped = false
+    }
 }
 
 /** [uri]'s picture in a [PhotoMorph]. */
@@ -301,7 +324,7 @@ class PhotoKey(val morph: PhotoMorph, val state: SharedTransitionScope.SharedCon
 fun rememberPhotoKey(morph: PhotoMorph?, origin: String, uri: String): PhotoKey? {
     if (morph == null) return null
     val id = "photo:$origin:$uri"
-    val state = morph.shared.rememberSharedContentState(id)
+    val state = morph.shared.rememberSharedContentState(id, morph.config)
     return remember(morph, state, id) { PhotoKey(morph, state, id) }
 }
 
