@@ -63,15 +63,13 @@ class IosExtractorTest {
         assertEquals("Total 1250", image.contentText)
     }
 
-    /** With the model here, a photo's first read is its image alone; its words and labels are the scan, read later. */
-    @Test fun aPhotoHeadIsItsImageAndItsWordsComeLater() = runBlocking {
-        val native = Frames(scanned = receipt, image = byteArrayOf(5))
+    /** A photo's first read holds its words, from its one scan; a words placeholder an older version stored still reads. */
+    @Test fun aPhotoHeadHoldsItsWordsAndOldPlaceholdersStillRead() = runBlocking {
+        val native = Frames(scanned = receipt)
         val head = IosExtractor(native).extractHead(photo, profile)
-        assertEquals(emptyList(), native.scans)
-        assertContentEquals(byteArrayOf(5), (head.first().parts.single() as Part.Image).jpeg)
-        assertEquals(LATER + WORDS, head.last().locator)
-        assertEquals("Total 1250", IosExtractor(native).later(photo, WORDS, profile)?.first()?.contentText)
         assertEquals(listOf(Triple(photo.uri, -1, 512)), native.scans)
+        assertEquals("Total 1250", head.first().contentText)
+        assertEquals("Total 1250", IosExtractor(native).later(photo, WORDS, profile)?.first()?.contentText)
     }
 
     @Test fun aScannedPageIsRenderedOnce() = runBlocking {

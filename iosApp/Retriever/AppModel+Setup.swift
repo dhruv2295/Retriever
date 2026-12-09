@@ -52,7 +52,7 @@ extension AppModel {
         // processor for good. Coming back to the front calls advance() again. Core's own flags: `modelMissing` only follows
         // them at the next snapshot, after a download's refreshSetUp() has already called here.
         guard !textOnly, active, tune != .running, tune == .idle || tuneLeft, (services.retriever.modelMissing.value as? Bool) == false,
-              services.retriever.setUpNow?.boolValue != true
+            services.retriever.setUpNow?.boolValue != true
         else { return }
         Task { await runTune() }
     }

@@ -74,7 +74,8 @@ final class AppModel {
             ReadingProgress(
                 read: Int64(max(0, indexed - partlyRead)), partlyRead: Int64(partlyRead), scheduled: Int64(pending), notScheduled: Int64(waiting),
                 nameOnly: Int64(nameOnly), couldntRead: Int64(skipped), laterPasses: Int64(tailFiles), sample: trial, rereads: Int64(rereads),
-                meaningWaiting: Int64(meaningWaiting), meaningNameOnly: Int64(meaningNameOnly), wordsWaiting: Int64(wordsWaiting), counted: counted, notNow: notNow)
+                meaningWaiting: Int64(meaningWaiting), meaningNameOnly: Int64(meaningNameOnly), wordsWaiting: Int64(wordsWaiting), counted: counted,
+                notNow: notNow)
         }
         var total: Int { Int(readProgress.libraryTotal) }
 
