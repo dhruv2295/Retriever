@@ -70,6 +70,7 @@ object FileRules {
         mime.contains("officedocument") ||
         mime.contains("opendocument") ||
         mime.contains("msword") ||
+        mime.contains("rtf") ||
         mime == "application/epub+zip" ||
         name.substringAfterLast('.', "").lowercase() in DOC_TEXT_EXTENSIONS
 

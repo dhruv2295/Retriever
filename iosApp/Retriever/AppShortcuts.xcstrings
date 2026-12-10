@@ -1,6 +1,54 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Find photos like this in ${applicationName}": {
+      "comment": "The Siri and Spotlight phrase for finding photos like an image.",
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ähnliche Fotos in ${applicationName} finden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find photos like this in ${applicationName}"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Buscar fotos parecidas en ${applicationName}"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Trouver des photos similaires dans ${applicationName}"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "${applicationName} में ऐसी ही फ़ोटो ढूंढें"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "${applicationName}で似た写真を探す"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Encontrar fotos parecidas no ${applicationName}"
+          }
+        }
+      }
+    },
     "Search ${applicationName}": {
       "comment": "The Siri and Spotlight phrase.",
       "extractionState": "manual",

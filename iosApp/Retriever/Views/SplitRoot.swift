@@ -13,8 +13,6 @@ struct SplitRoot<Home: View>: View {
     let model: AppModel
     @Binding var path: [Route]
     private let home: Home
-    /// Compact width opens on Home, not on the sidebar's list.
-    @State private var column = NavigationSplitViewColumn.detail
     /// What the person last chose for the sidebar; a photo or video on top hides it without forgetting this.
     @State private var columns = NavigationSplitViewVisibility.automatic
 
@@ -63,7 +61,9 @@ struct SplitRoot<Home: View>: View {
     var body: some View {
         NavigationSplitView(
             columnVisibility: Binding(get: { mediaOnTop ? .detailOnly : columns }, set: { if !mediaOnTop { columns = $0 } }),
-            preferredCompactColumn: $column
+            // Compact width always shows Home, never the sidebar's list: a quick action that empties the stack while
+            // the app is coming forward would otherwise leave the collapsed view on the sidebar.
+            preferredCompactColumn: .constant(.detail)
         ) {
             // Rows, not List(selection:): the split view pops the detail stack whenever a list selection changes, and
             // this selection changes as pages are pushed over Home.

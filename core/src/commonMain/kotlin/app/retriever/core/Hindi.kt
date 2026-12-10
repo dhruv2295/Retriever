@@ -874,6 +874,12 @@ internal object Hindi : Strings {
 
     override val openInAnotherApp = "दूसरे ऐप में खोलें"
 
+    override val editPhoto = "बदलाव करें"
+
+    override val setPhotoAs = "इस रूप में सेट करें"
+
+    override val print = "प्रिंट करें"
+
     override val fileInfo = "फ़ाइल की जानकारी"
 
     override val removeFromStarred = "स्टार हटाएं"

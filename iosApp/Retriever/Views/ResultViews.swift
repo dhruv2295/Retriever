@@ -251,6 +251,7 @@ private struct ResultActions: ViewModifier {
     let notThisPerson: (() -> Void)?
     @Environment(\.fileSelection) private var selection
     @Environment(\.showFolder) private var showFolder
+    @Environment(\.services) private var services
 
     @ViewBuilder private var items: some View {
         if let selection, !selection.active {
@@ -275,11 +276,25 @@ private struct ResultActions: ViewModifier {
         FileActionButtons(file: file, starred: starred, similar: similar, showFolder: showFolder(file))
     }
 
-    func body(content: Content) -> some View {
-        content
+    @ViewBuilder func body(content: Content) -> some View {
+        let acted =
+            content
             .accessibilityActions { items }
             .contextMenu { items }
             .sensoryFeedback(trigger: starred) { _, now in now ? .success : .impact(weight: .light) }
+        // Dragged out to another app; the system tells a drag from a long press. A folder file goes as itself, typed
+        // by its extension: Files refuses SharedFile's URL for it.
+        if let url = services?.folders.resolve(file.uri) {
+            acted.onDrag {
+                let provider = NSItemProvider(contentsOf: url) ?? NSItemProvider()
+                provider.suggestedName = file.name
+                return provider
+            }
+        } else if let shared = SharedFile(file, folders: services?.folders) {
+            acted.draggable(shared)
+        } else {
+            acted
+        }
     }
 }
 
@@ -343,6 +358,8 @@ struct SharedFile: Transferable {
             return asset
         }
         .exportingCondition { $0.asset != nil }
+        // Without it a drop into Files names the photo "image", with no extension.
+        .suggestedFileName { $0.name }
         ProxyRepresentation { (file: SharedFile) throws -> URL in
             guard let url = file.url else { throw CocoaError(.fileNoSuchFile) }
             return url

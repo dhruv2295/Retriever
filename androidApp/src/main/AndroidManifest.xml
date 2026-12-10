@@ -22,6 +22,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- A recording plays on after the app is left (PlaybackService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Only held while a user-started service batch is actively processing. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -70,9 +72,13 @@
         <uses-native-library android:name="libedgetpu_util.so" android:required="false" />
         <uses-native-library android:name="libedgetpu_tachyon.google.so" android:required="false" />
         <uses-native-library android:name="libedgetpu_client.google.so" android:required="false" />
+        <!-- A playing video goes on in picture-in-picture when the person leaves (PlayerScreen). The window changes size
+             on the way in and out; Compose follows a configuration change in place rather than rebuilding the activity. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:supportsPictureInPicture="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -83,6 +89,73 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
+            </intent-filter>
+            <!-- Open with Retriever: what its viewers show. Not binary .doc/.xls/.ppt, whose words nothing here reads. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/rtf" />
+                <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.oasis.opendocument.text" />
+                <data android:mimeType="application/vnd.oasis.opendocument.spreadsheet" />
+                <data android:mimeType="application/vnd.oasis.opendocument.presentation" />
+            </intent-filter>
+            <!-- Another app asks for a file (attach, upload): Retriever's screens pick it (Picking). -->
+            <intent-filter>
+                <action android:name="android.intent.action.GET_CONTENT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.OPENABLE" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PICK" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="vnd.android.cursor.dir/image" />
+                <data android:mimeType="vnd.android.cursor.dir/video" />
+            </intent-filter>
+            <!-- The system's gallery and files apps, as Google Photos and Files register. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.APP_GALLERY" />
+                <category android:name="android.intent.category.APP_FILES" />
+            </intent-filter>
+            <!-- A camera's thumbnail: the photo or video just taken. Not the lock screen's secure review, which would
+                 show the library to anyone holding the phone. -->
+            <intent-filter>
+                <action android:name="android.provider.action.REVIEW" />
+                <action android:name="com.android.camera.action.REVIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+            <!-- A folder or a storage root opened from another app, and View downloads: Retriever's folders. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="vnd.android.document/directory" />
+                <data android:mimeType="vnd.android.document/root" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_DOWNLOADS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- Text selected in another app: Search runs with it. -->
+            <intent-filter android:label="@string/search_in_retriever">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"
@@ -134,9 +207,31 @@
             android:name=".indexing.ReadingService"
             android:foregroundServiceType="dataSync"
             android:exported="false" />
+        <!-- Hosts the playing recording's media session: its notification and lock-screen controls. Only the app's own
+             player binds it, so it isn't exported; Media3 finds it by the action. -->
+        <service
+            android:name=".viewer.PlaybackService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+        <!-- A Quick Settings tile that opens Search. -->
+        <service
+            android:name=".widget.SearchTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_search"
+            android:label="@string/search_in_retriever"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- Retriever in the system file picker. MANAGE_DOCUMENTS: only the picker can read through it, never another
-             app, since the app holds all-files access. -->
+             app, since the app holds all-files access; an app gets the one file a person picks for it, as from the
+             system picker (Picking). -->
         <provider
             android:name=".files.PickerProvider"
             android:authorities="${applicationId}.documents"

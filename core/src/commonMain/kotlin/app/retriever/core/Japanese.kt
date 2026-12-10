@@ -811,6 +811,12 @@ internal object Japanese : Strings {
 
     override val openInAnotherApp = "別のアプリで開く"
 
+    override val editPhoto = "編集"
+
+    override val setPhotoAs = "壁紙などに設定"
+
+    override val print = "印刷"
+
     override val fileInfo = "ファイル情報"
 
     override val removeFromStarred = "スターを外す"

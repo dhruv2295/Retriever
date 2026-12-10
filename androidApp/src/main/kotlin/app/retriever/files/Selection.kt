@@ -1,6 +1,7 @@
 package app.retriever.files
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -20,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.lifecycle.SavedStateHandle
+import app.retriever.MainActivity
 import app.retriever.R
 import app.retriever.core.DeviceWords
 import app.retriever.core.SourceFile
@@ -113,6 +115,12 @@ internal fun SelectionBar(
                         contentDescription = if (allPicked) Words.strings.deselectAll else Words.strings.selectAll,
                     )
                 }
+            }
+            // Picking several for another app: Choose sends them to it.
+            val picker = LocalActivity.current as? MainActivity
+            val picking = picker?.picking
+            if (picking?.multiple == true && chosen.any { picking.accepts(it.mime) }) {
+                IconButton(onClick = { picker.pick(chosen) }) { Icon(painterResource(R.drawable.ic_check), contentDescription = Words.strings.choose) }
             }
             if (chosen.isNotEmpty()) {
                 IconButton(onClick = {

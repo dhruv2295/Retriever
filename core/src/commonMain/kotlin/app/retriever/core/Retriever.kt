@@ -2019,6 +2019,13 @@ class Retriever(
         store.chunkTexts(fileId).mapNotNull { c -> c.text?.let { ChunkText(c.ordinal, c.locator, it) } }
     }
 
+    /** [fileText] of a file the index doesn't hold (one another app opened), read now as the indexer reads it. */
+    @Throws(Throwable::class)
+    suspend fun readText(file: SourceFile): List<ChunkText> = io {
+        extractor.extract(file, store.profile() ?: textOnlyProfile)
+            .mapIndexedNotNull { i, p -> p.contentText?.takeIf { it.isNotBlank() }?.let { ChunkText(i, p.locator, it) } }
+    }
+
     /** [fileText] of the file at [uri] as one text, its parts a blank line apart; null when nothing inside was read. */
     @Throws(Throwable::class)
     suspend fun fileTextByUri(uri: String): String? = io {

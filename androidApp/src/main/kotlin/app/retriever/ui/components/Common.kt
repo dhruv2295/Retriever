@@ -48,6 +48,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropTransferData
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -113,11 +115,15 @@ fun Modifier.onRightClick(action: () -> Unit): Modifier = pointerInput(action) {
     }
 }
 
-/** [content] with a long-press menu that opens where the finger went down (or the right click), not at the row's left edge. */
+/**
+ * [content] with a long-press menu that opens where the finger went down (or the right click), not at the row's left edge.
+ * With [drag], moving the finger after the long press closes the menu and drags [drag]'s data out instead ([dragOut]).
+ */
 @Composable
 internal fun PressMenu(
     content: @Composable (onLongClick: () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
+    drag: ((Offset) -> DragAndDropTransferData?)? = null,
     menu: @Composable (dismiss: () -> Unit) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -132,7 +138,7 @@ internal fun PressMenu(
                     open = true
                 }
             }
-        },
+        }.then(if (drag == null) Modifier else Modifier.dragOut { at -> drag(at)?.also { open = false } }),
     ) {
         content { open = true }
         // A menu hangs from its anchor's bottom-left corner; an anchor of no size at the press puts that corner there.

@@ -498,20 +498,19 @@ final class SearchModel {
         }
     }
 
-    /// A photo from the picker, at most `FileExtractor.queryPhotoSide` px on its longest side.
+    /// A photo from the picker.
     func pick(_ item: PhotosPickerItem) async {
         guard let data = try? await item.loadTransferable(type: Data.self) else { return }
+        await findSimilar(data)
+    }
+
+    /// An image's bytes from outside the index (another app, Shortcuts or the picker), searched at most
+    /// `FileExtractor.queryPhotoSide` px on its longest side.
+    func findSimilar(_ data: Data) async {
         let jpeg = await Task.detached { () -> Data? in
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                let image = CGImageSourceCreateThumbnailAtIndex(
-                    source, 0,
-                    [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceThumbnailMaxPixelSize: FileExtractor.queryPhotoSide,
-                    ] as CFDictionary)
-            else { return nil }
-            return UIImage(cgImage: image).jpegData(compressionQuality: 0.85)
+            CGImageSourceCreateWithData(data as CFData, nil)
+                .flatMap { downsampled($0, maxSide: CGFloat(FileExtractor.queryPhotoSide)) }?
+                .jpegData(compressionQuality: 0.85)
         }.value
         if let jpeg { show(jpeg) }
     }

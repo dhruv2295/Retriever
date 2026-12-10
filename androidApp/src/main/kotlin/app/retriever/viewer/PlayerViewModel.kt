@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -20,11 +22,14 @@ sealed interface PlayerUi {
 }
 
 /**
- * Owns the one [ExoPlayer] of a player route, so a rotation keeps its item and place (it stops with the activity and
- * prepares again, paused) and the screen only attaches a view.
+ * Owns the one [ExoPlayer] of a player route, so the screen only attaches a view.
  * Media3 handles audio focus and the headphones-unplugged pause itself (its docs say not to write that by hand).
+ * A recording, once played, gets a media session hosted by [PlaybackService] ([BackgroundPlayback]): it plays on after
+ * the app is left, with a notification and lock-screen controls. A video goes on only in picture-in-picture (PlayerScreen).
  */
 class PlayerViewModel(context: Context, private val handle: SavedStateHandle, val route: PlayerRoute) : ViewModel() {
+
+    internal val audio = route.mime.startsWith("audio/")
 
     private val _ui = MutableStateFlow<PlayerUi>(PlayerUi.Ready)
     val ui: StateFlow<PlayerUi> = _ui
@@ -32,16 +37,28 @@ class PlayerViewModel(context: Context, private val handle: SavedStateHandle, va
     internal val listener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
             _ui.value = PlayerUi.Failed
+            background.end()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying && audio) background.start()
+        }
+
+        // An ended (or failed) recording has nothing left to control: its notification and the service go until it plays again.
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) background.end()
         }
     }
 
     val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
         .setAudioAttributes(AudioAttributes.DEFAULT, true)
         .setHandleAudioBecomingNoisy(true)
+        // The screen may turn off while a recording plays; Media3 holds the lock only while it plays.
+        .setWakeMode(if (audio) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NONE)
         .build()
         .apply {
-            addListener(listener)
-            setMediaItem(MediaItem.fromUri(route.uri))
+            // The notification and lock screen show the file's name, not tags inside it.
+            setMediaItem(MediaItem.Builder().setUri(route.uri).setMediaMetadata(MediaMetadata.Builder().setTitle(route.title).build()).build())
             // A saved position (a recreated entry after the process died) beats where the search hit pointed.
             seekTo(handle[POSITION] ?: route.startMs)
             prepare()
@@ -50,13 +67,21 @@ class PlayerViewModel(context: Context, private val handle: SavedStateHandle, va
             playWhenReady = route.origin.isNotEmpty() && route.mime.startsWith("video/") && handle.get<Long>(POSITION) == null
         }
 
+    private val background = BackgroundPlayback(context.applicationContext, player)
+
+    init {
+        player.addListener(listener)
+    }
+
     /**
-     * No background playback: leaving the app pauses and keeps the place. Stopping also gives the decoders and buffers
-     * back (Media3: free them for other apps); the item and the position stay for [onStart].
+     * Leaving the app: a recording plays on (its session keeps it going). A video, unless picture-in-picture kept the
+     * activity started, pauses and keeps the place; stopping also gives the decoders and buffers back (Media3: free them
+     * for other apps). The item and the position stay for [onStart].
      */
     fun onStop() {
-        player.pause()
         handle[POSITION] = player.currentPosition
+        if (audio) return
+        player.pause()
         player.stop()
     }
 
@@ -65,7 +90,10 @@ class PlayerViewModel(context: Context, private val handle: SavedStateHandle, va
         if (player.playbackState == Player.STATE_IDLE && _ui.value == PlayerUi.Ready) player.prepare()
     }
 
-    override fun onCleared() = player.release()
+    override fun onCleared() {
+        background.end()
+        player.release()
+    }
 
     private companion object {
         const val POSITION = "position"

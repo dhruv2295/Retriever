@@ -2,6 +2,7 @@
 
 package app.retriever.viewer
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -33,8 +34,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -42,8 +46,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
+import app.retriever.MainActivity
 import app.retriever.R
 import app.retriever.core.Locator
 import app.retriever.core.Retriever
@@ -94,16 +100,26 @@ fun PlayerScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.onStart() }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.onStop() }
     // A recording has no picture: its controls stay up, or the screen is black until it is touched.
-    val audio = route.mime.startsWith("audio/")
+    val audio = vm.audio
     // As a photo: the tile's poster from memory on the first frame grows into place (and shrinks back on Back), and the
     // video takes over once it is in place and its first frame is drawn.
     val poster = remember(route.uri) { queue.file(route.uri)?.let { Thumbnails.largestCached(context, it) } }
     val moving = morph?.shared?.isTransitionActive == true
     var drawn by remember { mutableStateOf(false) }
+    var playing by remember { mutableStateOf(vm.player.isPlaying) }
+    var videoSize by remember { mutableStateOf(vm.player.videoSize) }
     DisposableEffect(vm.player) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 drawn = true
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
+            }
+
+            override fun onVideoSizeChanged(size: VideoSize) {
+                videoSize = size
             }
         }
         vm.player.addListener(listener)
@@ -124,6 +140,13 @@ fun PlayerScreen(
             }
         }
     }
+    // A playing video goes on in a small window when the person leaves; never while another app is picking a file.
+    val picking = (LocalActivity.current as? MainActivity)?.picking != null
+    var bounds by remember { mutableStateOf<Rect?>(null) }
+    val ratio = videoSize.takeIf { it.width > 0 && it.height > 0 }?.let { it.width * it.pixelWidthHeightRatio / it.height }
+    AutoEnterPip(!audio && playing && !picking && ui !is PlayerUi.Failed, ratio, bounds)
+    // In the small window only the picture shows.
+    val inPip = rememberIsInPipMode()
     var position by remember { mutableLongStateOf(route.startMs) }
     if (moments.size > 1) {
         LaunchedEffect(vm.player) {
@@ -140,24 +163,28 @@ fun PlayerScreen(
             containerColor = Color.Black,
             snackbarHost = { SnackbarHost(snackbar) },
             topBar = {
-                ViewerTopBar(
-                    route.title,
-                    route.uri,
-                    stars,
-                    onBack,
-                    subtitle = if (route.startMs > 0) Words.strings.matchAt(Locator.time((route.startMs / 1000).toInt())) else null,
-                )
+                if (!inPip) {
+                    ViewerTopBar(
+                        route.title,
+                        route.uri,
+                        stars,
+                        onBack,
+                        subtitle = if (route.startMs > 0) Words.strings.matchAt(Locator.time((route.startMs / 1000).toInt())) else null,
+                    )
+                }
             },
             bottomBar = {
-                Column {
-                    if (moments.size > 1 && ui !is PlayerUi.Failed) {
-                        MomentChips(moments, nearestMoment(moments, position)) { ms ->
-                            position = ms
-                            vm.player.seekTo(ms)
-                            vm.player.play()
+                if (!inPip) {
+                    Column {
+                        if (moments.size > 1 && ui !is PlayerUi.Failed) {
+                            MomentChips(moments, nearestMoment(moments, position)) { ms ->
+                                position = ms
+                                vm.player.seekTo(ms)
+                                vm.player.play()
+                            }
                         }
+                        ViewerStepBar(route.uri, replace)
                     }
-                    ViewerStepBar(route.uri, replace)
                 }
             },
         ) { padding ->
@@ -172,7 +199,10 @@ fun PlayerScreen(
                     )
                 }
             } else {
-                Box(Modifier.fillMaxSize().padding(padding).background(Color.Black), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.fillMaxSize().padding(padding).background(Color.Black).onGloballyPositioned { bounds = it.boundsInWindow() },
+                    contentAlignment = Alignment.Center,
+                ) {
                     // The player's surface can't fade or move with the transition, so it waits until the poster has landed.
                     if (!moving) {
                         AndroidView(
@@ -187,6 +217,7 @@ fun PlayerScreen(
                                     if (audio) showController()
                                 }
                             },
+                            update = { it.useController = !inPip },
                             onRelease = {
                                 it.player = null
                                 drawn = false

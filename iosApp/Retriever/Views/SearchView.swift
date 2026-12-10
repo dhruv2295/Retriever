@@ -146,6 +146,12 @@ struct SearchView: View {
                     try? await Task.sleep(for: .milliseconds(300))
                     dismissKeyboard()
                 }
+            case .photo(let data):
+                Task {
+                    await search.findSimilar(data)
+                    try? await Task.sleep(for: .milliseconds(300))
+                    dismissKeyboard()
+                }
             case .folder(let folder):
                 search.search(inFolder: folder)
                 fieldFocused = true

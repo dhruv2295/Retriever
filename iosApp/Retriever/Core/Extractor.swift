@@ -9,6 +9,16 @@ import Vision
 import ZIPFoundation
 import os
 
+/// The source's first image, upright and at most `maxSide` px on its longest side, decoded at that size.
+func downsampled(_ source: CGImageSource, maxSide: CGFloat) -> UIImage? {
+    let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: maxSide,
+    ]
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+}
+
 /// Reads files for the Kotlin IosExtractor and content hasher. Kotlin calls from its own threads, so the blocking
 /// waits here are fine there; Swift code calls them through `blocking`, or uses the async `videoFrame`. Every failure
 /// is nil (or -1 / empty), never a throw. Unchecked Sendable: each mutable field sits behind its own lock.
@@ -182,12 +192,7 @@ final class FileExtractor: NSObject, NativeExtractor, @unchecked Sendable {
             return box.value
         }
         guard let url = folders.resolve(uri), let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(size.width, size.height),
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+        return downsampled(src, maxSide: max(size.width, size.height))
     }
 
     // MARK: PDF

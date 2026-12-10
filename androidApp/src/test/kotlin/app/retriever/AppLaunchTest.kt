@@ -1,11 +1,13 @@
 package app.retriever
 
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.os.Looper
 import android.os.StrictMode
+import android.provider.DocumentsContract
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -13,13 +15,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.startup.InitializationProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import app.retriever.core.Kind
 import app.retriever.core.Retriever
+import app.retriever.core.SourceFile
 import app.retriever.core.Words
 import app.retriever.di.AppScope
 import app.retriever.di.DemoMode
 import app.retriever.indexing.IndexService
 import app.retriever.indexing.Notifications
 import app.retriever.indexing.ReadingService
+import app.retriever.nav.PhotoRoute
+import app.retriever.nav.SearchRoute
 import app.retriever.search.RecentShortcuts
 import app.retriever.widget.SearchWidgetProvider
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +37,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -106,7 +113,11 @@ class AppLaunchTest {
         // A shortcut's words, trimmed, reach the nav host as a request, and a recreation does not run them again.
         val search = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra(RecentShortcuts.EXTRA, " bill ")
         ActivityScenario.launch<MainActivity>(search).use { scenario ->
-            scenario.onActivity { assertEquals(1 to "bill", it.searchRequest) }
+            scenario.onActivity {
+                assertEquals(1 to "bill", it.searchRequest)
+                // VIEW with no file is a shortcut's, not another app's.
+                assertNull(it.start)
+            }
             scenario.recreate()
             scenario.onActivity { assertNull(it.searchRequest) }
         }
@@ -115,17 +126,48 @@ class AppLaunchTest {
             val empty = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra(RecentShortcuts.EXTRA, blank)
             ActivityScenario.launch<MainActivity>(empty).use { scenario -> scenario.onActivity { assertNull(it.searchRequest) } }
         }
-        // An image shared to Retriever opens Search with its address, once: not on a recreation, nor relaunched from Recents.
+        // An image shared to Retriever starts on Search with its address, once: not on a recreation, nor relaunched from Recents.
         val photo = "content://media/external/images/media/7"
         val shared = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("image/jpeg")
             .putExtra(Intent.EXTRA_STREAM, Uri.parse(photo))
         ActivityScenario.launch<MainActivity>(shared).use { scenario ->
-            scenario.onActivity { assertEquals(1 to photo, it.photoSearchRequest) }
+            scenario.onActivity { assertEquals(SearchRoute(photo = photo), it.start) }
             scenario.recreate()
-            scenario.onActivity { assertNull(it.photoSearchRequest) }
+            scenario.onActivity { assertNull(it.start) }
         }
         ActivityScenario.launch<MainActivity>(Intent(shared).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)).use { scenario ->
-            scenario.onActivity { assertNull(it.photoSearchRequest) }
+            scenario.onActivity { assertNull(it.start) }
+        }
+        // A photo opened with Retriever starts on its viewer; words selected in another app start on their search.
+        val opened = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setDataAndType(Uri.parse(photo), "image/jpeg")
+        ActivityScenario.launch<MainActivity>(opened).use { scenario ->
+            lateinit var activity: MainActivity
+            scenario.onActivity { activity = it }
+            // Its name is read off the main thread.
+            rule.waitUntil(5_000) { activity.start != null }
+            assertEquals(PhotoRoute(photo, "7", "image/jpeg"), activity.start)
+        }
+        val selected = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
+            .putExtra(Intent.EXTRA_PROCESS_TEXT, " bill ")
+        ActivityScenario.launch<MainActivity>(selected).use { scenario ->
+            scenario.onActivity { assertEquals(SearchRoute("bill", run = true), it.start) }
+        }
+        // Picking for another app: only the types it asked for go back, as picker addresses it is granted to read.
+        val asking = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_GET_CONTENT).setType("image/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        val jpg = SourceFile("content://media/external_primary/file/7", "a.jpg", "", "image/jpeg", Kind.PHOTO, 1, 1)
+        val pdf = SourceFile("content://media/external_primary/file/8", "a.pdf", "", "application/pdf", Kind.PDF, 1, 1)
+        ActivityScenario.launchActivityForResult<MainActivity>(asking).use { scenario ->
+            scenario.onActivity {
+                assertTrue(it.picking?.multiple == true)
+                assertFalse(it.pick(listOf(pdf)))
+                assertTrue(it.pick(listOf(jpg, pdf)))
+            }
+            val sent = scenario.result
+            assertEquals(Activity.RESULT_OK, sent.resultCode)
+            assertEquals(DocumentsContract.buildDocumentUri("${app.packageName}.documents", jpg.uri), sent.resultData.data)
+            assertEquals(1, sent.resultData.clipData?.itemCount)
+            assertTrue(sent.resultData.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
         }
         // The widget's pill opens an empty Search (the keyboard up) and its star opens Starred, once each.
         val widgetSearch = Intent(app, MainActivity::class.java).setAction(SearchWidgetProvider.ACTION_OPEN_SEARCH)

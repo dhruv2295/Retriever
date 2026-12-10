@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.view.View
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -31,6 +32,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropTransferData
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -50,6 +53,8 @@ import app.retriever.duplicates.mediaItemUri
 import app.retriever.indexing.IndexService
 import app.retriever.nav.BrowseRoute
 import app.retriever.ui.components.PressMenu
+import app.retriever.viewer.Opener
+import app.retriever.viewer.excludingRetriever
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -178,58 +183,25 @@ internal fun FileActionItems(
     val on = starred ?: rememberStarred(file.uri)
     val write = onStar ?: rememberStarWriter(file.uri)
     Column {
-        if (select != null) {
-            DropdownMenuItem(
-                text = { Text(Words.strings.select) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_check_circle_outlined), contentDescription = null) },
-                onClick = {
-                    dismiss()
-                    select()
-                },
-            )
-        }
+        if (select != null) MenuItem(Words.strings.select, R.drawable.ic_check_circle_outlined, dismiss, select)
         if (notThisPerson != null) {
-            DropdownMenuItem(
-                text = { Text(Words.NOT_THIS_PERSON) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_person_remove), contentDescription = null) },
-                onClick = {
-                    dismiss()
-                    notThisPerson()
-                },
-            )
+            MenuItem(Words.NOT_THIS_PERSON, R.drawable.ic_person_remove, dismiss, notThisPerson)
             HorizontalDivider()
         }
-        for (copy in copies) {
-            DropdownMenuItem(
-                text = { Text(Words.openCopyIn(friendlyFolder(copy.folder))) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_open_in_new), contentDescription = null) },
-                onClick = {
-                    dismiss()
-                    openCopy(copy)
-                },
-            )
-        }
+        for (copy in copies) MenuItem(Words.openCopyIn(friendlyFolder(copy.folder)), R.drawable.ic_open_in_new, dismiss) { openCopy(copy) }
         if (copies.isNotEmpty()) HorizontalDivider()
+        val context = LocalContext.current
         for (action in fileActions(file.uri)) {
-            if (action == FileAction.INFO && similar != null) {
-                DropdownMenuItem(
-                    text = { Text(Words.strings.findSimilar) },
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_image_search), contentDescription = null) },
-                    onClick = {
-                        dismiss()
-                        similar()
-                    },
-                )
-            }
-            if (action == FileAction.INFO && showInFolder != null) {
-                DropdownMenuItem(
-                    text = { Text(Words.strings.showInFolder) },
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_folder_open), contentDescription = null) },
-                    onClick = {
-                        dismiss()
-                        showInFolder()
-                    },
-                )
+            if (action == FileAction.INFO) {
+                // A photo, to another app's editor (it saves its own copy) or as the wallpaper or a contact's photo.
+                if (file.mime.startsWith("image/")) {
+                    fun hand(action: String) = Opener.view(context, file.uri, file.mime, action)
+                    MenuItem(Words.strings.editPhoto, R.drawable.ic_tune, dismiss) { hand(Intent.ACTION_EDIT) }
+                    MenuItem(Words.strings.setPhotoAs, R.drawable.ic_wallpaper, dismiss) { hand(Intent.ACTION_ATTACH_DATA) }
+                }
+                if (printable(file.mime)) MenuItem(Words.strings.print, R.drawable.ic_print, dismiss) { print(context, file) }
+                if (similar != null) MenuItem(Words.strings.findSimilar, R.drawable.ic_image_search, dismiss, similar)
+                if (showInFolder != null) MenuItem(Words.strings.showInFolder, R.drawable.ic_folder_open, dismiss, showInFolder)
             }
             if (action == FileAction.DELETE) HorizontalDivider()
             val error = MaterialTheme.colorScheme.error
@@ -245,6 +217,16 @@ internal fun FileActionItems(
         }
     }
 }
+
+@Composable
+private fun MenuItem(label: String, @DrawableRes icon: Int, dismiss: () -> Unit, onClick: () -> Unit) = DropdownMenuItem(
+    text = { Text(label) },
+    leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
+    onClick = {
+        dismiss()
+        onClick()
+    },
+)
 
 /**
  * [content] with the file menu on long press. It is given the long press handler and a modifier that carries the same
@@ -305,7 +287,16 @@ internal fun FilePressMenu(
             }
         }
     }
-    PressMenu(content = { menu -> content(menu, actions) }, modifier = modifier) { dismiss ->
+    // Dragged into another app (split screen, a desktop window) with the read grant Share gives.
+    val drag = remember(file.uri, file.name, file.mime) {
+        { _: Offset ->
+            DragAndDropTransferData(
+                ClipData(file.name, arrayOf(file.mime), ClipData.Item(file.uri.toUri())),
+                flags = View.DRAG_FLAG_GLOBAL or View.DRAG_FLAG_GLOBAL_URI_READ,
+            )
+        }
+    }
+    PressMenu(content = { menu -> content(menu, actions) }, modifier = modifier, drag = drag) { dismiss ->
         FileActionItems(file, dismiss, on, write, onDeleted, similar, copies, openCopy, notThisPerson, select, showInFolder)
     }
 }
@@ -377,9 +368,13 @@ internal fun FileActionsHost(retriever: Retriever, onOpenPerson: ((Person) -> Un
     LaunchedEffect(request) {
         val selected = request ?: return@LaunchedEffect
         name = selected.file.name
-        if (selected.action == FileAction.SHARE || selected.action == FileAction.OPEN) {
+        val file = selected.file
+        if (selected.action == FileAction.SHARE) {
             request = null
-            run { shareOrOpen(context, selected.file, selected.action == FileAction.SHARE) }
+            run { share(context, file) }
+        } else if (selected.action == FileAction.OPEN) {
+            request = null
+            run { Opener.view(context, file.uri, file.mime, title = Words.strings.openInAnotherApp) }
         }
     }
     LaunchedEffect(batch) {
@@ -501,17 +496,10 @@ private fun rename(context: Context, file: SourceFile, name: String): SourceFile
     return file.copy(uri = renamed.toString(), name = name)
 }
 
-private fun shareOrOpen(context: Context, file: SourceFile, share: Boolean) {
-    val uri = file.uri.toUri()
-    val intent = if (share) {
-        Intent(
-            Intent.ACTION_SEND,
-        ).setType(file.mime).putExtra(Intent.EXTRA_STREAM, uri)
-    } else {
-        Intent(Intent.ACTION_VIEW).setDataAndType(uri, file.mime)
-    }
-    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(Intent.createChooser(intent, if (share) null else Words.strings.openInAnotherApp))
+private fun share(context: Context, file: SourceFile) {
+    val intent = Intent(Intent.ACTION_SEND).setType(file.mime).putExtra(Intent.EXTRA_STREAM, file.uri.toUri())
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(Intent.createChooser(intent, null).excludingRetriever(context))
 }
 
 /** Several files to one app; the read grant covers the uris the ClipData lists. */

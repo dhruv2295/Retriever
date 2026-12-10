@@ -1,5 +1,6 @@
 package app.retriever.nav
 
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.ReportDrawn
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
@@ -151,14 +152,20 @@ data class DocRoute(val fileId: Long, val uri: String, val name: String, val mim
  * would push twice or pop Home off the stack. A route already on the stack is gone back to, not pushed again (Status
  * and Settings link to each other), so no key is ever on the stack twice.
  */
-private class Moves(private val stack: NavBackStack<Route>, private val lifecycle: Lifecycle) {
+private class Moves(private val stack: NavBackStack<Route>, private val lifecycle: Lifecycle, private val leave: () -> Unit) {
     private val settled get() = lifecycle.currentState == Lifecycle.State.RESUMED
 
     val go: (Route) -> Unit = { if (settled) stack.goTo(it) }
 
     /** The path bar's steps: up to a folder above this one, or to Folders ([goUpTo]). */
     val up: (Route) -> Unit = { if (settled) stack.goUpTo(it) }
-    val back: () -> Unit = { if (settled && stack.size > 1) stack.removeAt(stack.lastIndex) }
+
+    /** From the only screen, one another app opened Retriever on, back to that app. */
+    val back: () -> Unit = {
+        if (settled) {
+            if (stack.size > 1) stack.removeAt(stack.lastIndex) else leave()
+        }
+    }
 
     /** Previous and Next file: the new viewer takes this one's place, so Back still returns to the list and playback stops. */
     val replace: (Route) -> Unit = { if (settled) stack[stack.lastIndex] = it }
@@ -304,17 +311,19 @@ private fun AnimatedContentTransitionScope<Scene<Route>>.pop(direction: SlideDir
 fun AppNav(
     modifier: Modifier = Modifier,
     retriever: Retriever = koinInject(),
+    start: Route? = null,
     statusRequest: Int = 0,
     searchRequest: Pair<Int, String>? = null,
-    photoSearchRequest: Pair<Int, String>? = null,
+    outsideRequest: Pair<Int, Route>? = null,
     openStarredRequest: Int = 0,
 ) {
     val koin = getKoin()
     val setUp by retriever.setUp.collectAsStateWithLifecycle()
     if (setUp == null) return
-    // Core's machine decides; SetupFlow is built here, after setUp settles, so it seeds from the stored setup.
+    // Core's machine decides; SetupFlow is built here, after setUp settles, so it seeds from the stored setup. What
+    // another app opened Retriever for is the stack's only screen, so Back returns to that app.
     val stack = rememberSerializable(serializer = NavBackStackSerializer(Route.serializer())) {
-        NavBackStack(if (koin.get<SetupFlow>().showSetup) SetupRoute else HomeRoute)
+        NavBackStack(start ?: if (koin.get<SetupFlow>().showSetup) SetupRoute else HomeRoute)
     }
     // The panes split at a fold or a dual screen's seam rather than across it (HingePolicy.AvoidSeparating).
     val adaptive = currentWindowAdaptiveInfoV2()
@@ -354,10 +363,10 @@ fun AppNav(
     val places = railPlaces(facts)
     // A search with words is still the Search place; any folder is the Folders place.
     val here = stack.asReversed().firstNotNullOfOrNull {
-        when {
-            it is SearchRoute -> SearchRoute()
-            it is BrowseRoute && it.folder != null -> FoldersRoute
-            it in places -> it
+        when (it) {
+            is SearchRoute -> SearchRoute()
+            is BrowseRoute if it.folder != null -> FoldersRoute
+            in places -> it
             else -> null
         }
     }
@@ -367,7 +376,7 @@ fun AppNav(
     }
     LaunchedEffect(statusRequest) { if (statusRequest > 0) stack.goTo(StatusRoute) }
     LaunchedEffect(searchRequest) { searchRequest?.let { stack.goTo(if (it.second.isEmpty()) SearchRoute() else SearchRoute(it.second, run = true)) } }
-    LaunchedEffect(photoSearchRequest) { photoSearchRequest?.let { stack.goTo(SearchRoute(photo = it.second)) } }
+    LaunchedEffect(outsideRequest) { outsideRequest?.let { stack.goTo(it.second) } }
     LaunchedEffect(openStarredRequest) {
         if (openStarredRequest > 0) stack.goTo(BrowseRoute(title = Words.strings.starredSection, starredOnly = true))
     }
@@ -423,7 +432,8 @@ fun AppNav(
             val railPlace = { route: Route -> rail && stack.getOrNull(1) == route && route in places }
             val moves = @Composable {
                 val lifecycle = LocalLifecycleOwner.current.lifecycle
-                remember(lifecycle) { Moves(stack, lifecycle) }
+                val activity = LocalActivity.current
+                remember(lifecycle, activity) { Moves(stack, lifecycle) { activity?.finish() } }
             }
             NavDisplay(
                 backStack = stack,

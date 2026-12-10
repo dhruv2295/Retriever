@@ -4,6 +4,8 @@
     <string name="language">pt-BR</string>
     <string name="shortcut_search_short">Pesquisar</string>
     <string name="shortcut_search_long">Pesquisar nos seus arquivos</string>
+    <string name="shortcut_starred">Com estrela</string>
+    <string name="search_in_retriever">Pesquisar no Retriever</string>
     <string name="widget_search_hint">Buscar seus arquivos…</string>
     <string name="widget_description">Busque suas fotos, capturas de tela, documentos e vídeos no dispositivo</string>
 </resources>

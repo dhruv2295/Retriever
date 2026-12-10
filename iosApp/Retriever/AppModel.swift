@@ -459,6 +459,8 @@ final class AppModel {
 enum SearchHandoff: Equatable {
     /// "Find similar" from the photo viewer.
     case similar(SourceFile)
+    /// "Find similar" for a photo outside the index: its bytes, read while the file can still be reached.
+    case photo(Data)
     /// Browse's "Search in this folder".
     case folder(String)
 }

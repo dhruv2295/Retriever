@@ -883,6 +883,12 @@ internal object French : Strings {
 
     override val openInAnotherApp = "Ouvrir dans une autre appli"
 
+    override val editPhoto = "Modifier"
+
+    override val setPhotoAs = "Définir comme"
+
+    override val print = "Imprimer"
+
     override val fileInfo = "Infos sur le fichier"
 
     override val removeFromStarred = "Retirer des favoris"

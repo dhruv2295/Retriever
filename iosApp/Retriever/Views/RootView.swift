@@ -1,6 +1,7 @@
 import CoreSpotlight
 import RetrieverCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Pages pushed on Home's stack.
 enum Route: Hashable {
@@ -20,6 +21,15 @@ struct RootView: View {
     @State private var homeShown = false
     /// ⌘F asked for the search field and Home hasn't raised it yet.
     @State private var searchRequested = false
+    /// A file another app opened in Retriever, readable while its page is on the stack.
+    @State private var opened: Opened?
+
+    private struct Opened {
+        let url: URL
+        let route: Route
+        /// Opened in place: its security scope is ours to close.
+        let scoped: Bool
+    }
 
     init(model: AppModel) {
         self.model = model
@@ -28,6 +38,11 @@ struct RootView: View {
 
     var body: some View {
         content
+            // Here, not on Home, so a file that launches the app isn't lost before Home shows; the stack shows it then.
+            .onOpenURL(perform: openFromElsewhere)
+            .onChange(of: path) { _, now in
+                if let opened, !now.contains(opened.route) { close() }
+            }
             .modifier(FileActionsHost(model: model))
             .environment(model)
             .environment(\.services, model.services)
@@ -90,6 +105,35 @@ struct RootView: View {
         }
     }
 
+    /// "Open in Retriever" from another app or Files: the file alone, over whatever page was open, outside the index.
+    private func openFromElsewhere(_ url: URL) {
+        // The Search widget's link (Info.plist's URL type): Search, as the quick action opens it.
+        if url.scheme == "app.retriever" {
+            if url.host() == "search" { LaunchQuery.shared.quickAction = LaunchQuery.search }
+            return
+        }
+        guard url.isFileURL else { return }
+        if let opened { path.removeAll { $0 == opened.route } }
+        close()
+        let name = url.lastPathComponent
+        let mime =
+            UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? FileRules.shared.mimeForExtension(ext: url.pathExtension)
+            ?? "application/octet-stream"
+        let kind = FileRules.shared.classify(mime: mime, relativePath: "", name: name)
+        let file = SourceFile(uri: url.absoluteString, name: name, folder: "", mime: mime, kind: kind, size: 0, modifiedAt: 0, takenAt: nil)
+        let route = Route.view(kind == .photo || kind == .screenshot ? .photos([file], index: 0) : viewing(file, locator: "", words: []))
+        opened = Opened(url: url, route: route, scoped: url.startAccessingSecurityScopedResource())
+        path.append(route)
+    }
+
+    private func close() {
+        guard let opened else { return }
+        self.opened = nil
+        // A copy another app sent (AirDrop, Mail's "Open in") stays in Documents/Inbox: it's the only copy here, and
+        // Retriever lists Documents as the person's own files.
+        if opened.scoped { opened.url.stopAccessingSecurityScopedResource() }
+    }
+
     private func openFromSpotlight(_ activity: NSUserActivity) {
         guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String, let target = SpotlightIndex.target(id) else { return }
         switch target {
@@ -115,7 +159,25 @@ struct RootView: View {
                     search: {
                         path = []
                         searchRequested = true
-                    }, settings: { path = [.settings] }))
+                    }, settings: { path = [.settings] })
+            )
+            // "Find photos like this" from Shortcuts; without search by meaning there is nothing to match it with.
+            .onChange(of: LaunchQuery.shared.photo, initial: true) { _, photo in
+                guard let photo else { return }
+                LaunchQuery.shared.photo = nil
+                if model.meaningSearch { model.searchHandoff = .photo(photo) } else { path = [] }
+            }
+            // A Home Screen quick action: Search with its field raised, or Starred, as Home's own section opens it.
+            .onChange(of: LaunchQuery.shared.quickAction, initial: true) { _, action in
+                guard let action else { return }
+                LaunchQuery.shared.quickAction = nil
+                if action == LaunchQuery.starred {
+                    path = [.files(FileQuery(title: Words.shared.strings.starredSection, starredOnly: true))]
+                } else {
+                    path = []
+                    searchRequested = true
+                }
+            }
     }
 
     private static var initialPath: [Route] {
@@ -157,7 +219,10 @@ struct AppStack<Root: View>: View {
     var body: some View {
         NavigationStack(path: $path) {
             pageEnvironment(root).navigationDestination(for: Route.self) { route in
+                // Keyed by route: a file opened from another app replaces the page in one update, and the reused Quick
+                // Look page kept showing the previous file.
                 pageEnvironment(destination(route)).navigationBarBackButtonHidden(sizeClass == .regular && route == sidebarPage)
+                    .id(route)
             }
         }
     }

@@ -7,7 +7,9 @@ import androidx.lifecycle.viewModelScope
 import app.retriever.core.ChunkText
 import app.retriever.core.DocKind
 import app.retriever.core.FileState
+import app.retriever.core.Kind
 import app.retriever.core.Retriever
+import app.retriever.core.SourceFile
 import app.retriever.core.Store
 import app.retriever.core.TEXT_BYTES
 import app.retriever.core.Words
@@ -112,9 +114,11 @@ class DocViewModel(val route: DocRoute, private val retriever: Retriever, privat
         emitAll(
             combine(retriever.fileRevision, reload) { _, _ -> }.flatMapLatest {
                 docUi(route.query, route.locator, kind) {
-                    // A file opened from a list has no id yet; the index finds it by address.
+                    // A file opened from a list has no id yet; the index finds it by address. One another app opened
+                    // isn't there: its text is read now.
                     val file = withContext(Dispatchers.IO) { if (route.fileId != 0L) store.storedById(route.fileId) else store.fileByUri(route.uri) }
                     file?.let { it.state to retriever.fileText(it.id) }
+                        ?: (FileState.INDEXED to retriever.readText(SourceFile(route.uri, route.name, "", route.mime, Kind.DOC, 0, 0)))
                 }
             },
         )

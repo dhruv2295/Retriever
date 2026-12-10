@@ -4,6 +4,8 @@
     <string name="language">ja</string>
     <string name="shortcut_search_short">検索</string>
     <string name="shortcut_search_long">ファイルを検索</string>
+    <string name="shortcut_starred">スター付き</string>
+    <string name="search_in_retriever">Retrieverで検索</string>
     <string name="widget_search_hint">ファイルを検索…</string>
     <string name="widget_description">端末内の写真、スクリーンショット、ドキュメント、動画を検索</string>
 </resources>

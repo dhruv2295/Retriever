@@ -101,4 +101,25 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         guard identifier == ModelDownload.sessionId else { return completionHandler() }
         AppServices.shared.download.backgroundCompletion = completionHandler
     }
+
+    /// SwiftUI has no quick-action hook, so a scene delegate takes them (UIApplicationDelegateAdaptor's documented pattern).
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions)
+        -> UISceneConfiguration
+    {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+        if session.role == .windowApplication { configuration.delegateClass = SceneDelegate.self }
+        return configuration
+    }
+}
+
+/// Home Screen quick actions, handed to Home through LaunchQuery: at launch, and while the app runs.
+final class SceneDelegate: NSObject, UIWindowSceneDelegate {
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        if let item = options.shortcutItem { LaunchQuery.shared.quickAction = item.type }
+    }
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem) async -> Bool {
+        LaunchQuery.shared.quickAction = shortcutItem.type
+        return true
+    }
 }

@@ -114,13 +114,22 @@ private fun RowScope.ViewerActions(uri: String, stars: Starring, onDeleted: () -
     val retriever = remember { KoinPlatform.getKoinOrNull()?.getOrNull<Retriever>() }
     val host: FileActions = koinInject()
     var file by remember(uri) { mutableStateOf<SourceFile?>(null) }
-    LaunchedEffect(uri) { file = retriever?.storedFile(uri)?.file }
+    // A file another app opened with Retriever has no row: no share, star or menu, so Find similar sits in the bar.
+    var outside by remember(uri) { mutableStateOf(false) }
+    LaunchedEffect(uri) {
+        file = retriever?.storedFile(uri)?.file
+        outside = file == null
+    }
+    val wide = starFitsInBar(with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value.toInt() })
+    if (outside) {
+        similar?.let { IconButton(onClick = it) { Icon(painterResource(R.drawable.ic_image_search), contentDescription = Words.strings.findSimilar) } }
+        return
+    }
     val starred by stars.starred.collectAsStateWithLifecycle()
     val on = uri in starred
     IconButton(enabled = file != null, onClick = { file?.let { host.select(it, FileAction.SHARE) {} } }) {
         Icon(painterResource(R.drawable.ic_share), contentDescription = Words.strings.share)
     }
-    val wide = starFitsInBar(with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value.toInt() })
     if (wide && similar != null) {
         IconButton(onClick = similar) { Icon(painterResource(R.drawable.ic_image_search), contentDescription = Words.strings.findSimilar) }
     }

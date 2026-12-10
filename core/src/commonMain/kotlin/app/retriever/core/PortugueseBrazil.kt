@@ -886,6 +886,12 @@ internal object PortugueseBrazil : Strings {
 
     override val openInAnotherApp = "Abrir em outro app"
 
+    override val editPhoto = "Editar"
+
+    override val setPhotoAs = "Definir como"
+
+    override val print = "Imprimir"
+
     override val fileInfo = "Informações do arquivo"
 
     override val removeFromStarred = "Remover estrela"

@@ -96,8 +96,9 @@ final class FolderSource: NSObject, NativeFileSource, @unchecked Sendable {
         }
     }
 
-    /// The file behind a folder:// URI, for the extractor.
+    /// The file behind a folder:// URI, for the extractor, or behind a file:// URI: a file another app opened in Retriever.
     func resolve(_ uri: String) -> URL? {
+        if uri.hasPrefix("file://") { return URL(string: uri) }
         guard uri.hasPrefix("folder://") else { return nil }
         let rest = uri.dropFirst("folder://".count)
         guard let slash = rest.firstIndex(of: "/") else { return nil }

@@ -4,6 +4,7 @@
 
 import AVFoundation
 import AVKit
+import ImageIO
 import PDFKit
 import Photos
 import QuickLook
@@ -63,6 +64,9 @@ extension EnvironmentValues {
 private func isPhoto(_ file: SourceFile) -> Bool {
     file.uri.hasPrefix("ph://") && file.kind != .video && file.kind != .pdf
 }
+
+/// Opened from another app: not in the index, so nothing that needs its stored row (star, file actions, its read text).
+func isOutside(_ file: SourceFile) -> Bool { file.uri.hasPrefix("file://") }
 
 private func isFolderPDF(_ file: SourceFile) -> Bool { file.kind == .pdf && !file.uri.hasPrefix("ph://") }
 private func isMedia(_ file: SourceFile) -> Bool { file.kind == .video || file.kind == .audio }
@@ -129,8 +133,10 @@ private struct ViewerBar<Extra: View>: ViewModifier {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     ShareButton(file: file)
                     extra
-                    if sizeClass == .regular { StarButton(file: file) }
-                    FileOverflow(file: file)
+                    if !isOutside(file) {
+                        if sizeClass == .regular { StarButton(file: file) }
+                        FileOverflow(file: file)
+                    }
                 }
             }
     }
@@ -382,7 +388,8 @@ private struct PDFPane: View {
             }
         }
         .viewerBar(file) {
-            if document != nil {
+            // Find asks core for the pages it read the words on, and it has read none of an outside file's.
+            if document != nil, !isOutside(file) {
                 Button {
                     finding.toggle()
                 } label: {
@@ -634,6 +641,11 @@ private struct MediaPane: View {
                     message: Words.shared.strings.iCloudOrCantPlay)
                 return
             }
+            // The lock screen and Picture in Picture name what plays; a file without a title tag would show none.
+            let title = AVMutableMetadataItem()
+            title.identifier = .commonIdentifierTitle
+            title.value = file.name as NSString
+            item.externalMetadata = [title]
             let player = AVPlayer(playerItem: item)
             #if DEBUG
                 player.isMuted = CommandLine.arguments.contains("-mutedMedia")
@@ -690,6 +702,9 @@ private struct PlayerController: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
+        // With the audio background mode, sound plays on after the person leaves; a video goes on only in Picture in
+        // Picture, which this starts from the inline player (the system pauses video otherwise).
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
         return controller
     }
 
@@ -734,7 +749,11 @@ struct PhotoViewer: View {
             // Matching a photo needs search by meaning, as Search's own photo button.
             if let model, model.meaningSearch {
                 Button {
-                    model.searchHandoff = .similar(file)
+                    if !isOutside(file) {
+                        model.searchHandoff = .similar(file)
+                    } else if let url = URL(string: file.uri) {
+                        Task { if let data = await Task.detached(operation: { try? Data(contentsOf: url) }).value { model.searchHandoff = .photo(data) } }
+                    }
                 } label: {
                     Label(Words.shared.strings.findSimilar, systemImage: "photo.badge.magnifyingglass").labelStyle(.iconOnly)
                 }
@@ -806,12 +825,15 @@ private struct PhotoPage: View {
                     .ignoresSafeArea()
                     .accessibilityLabel(Words.shared.strings.photoSpoken(kind: Words.shared.kindLabel(kind: file.kind), name: file.name))
                     .accessibilityAddTraits(.isImage)
-            } else if failed, [.denied, .restricted].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite)) {
+            } else if failed, !isOutside(file), [.denied, .restricted].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite)) {
                 StateView(art: "IllusWelcome", title: Words.shared.strings.photosAccessOff, message: Words.shared.strings.turnOnToSeePhotos) {
                     Button(Words.shared.strings.openSettings) { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
                 }
             } else if failed {
-                StateView(mood: .trouble, title: Words.shared.strings.couldntShowPhoto, message: Words.shared.strings.onlyInICloudNow) {
+                StateView(
+                    mood: .trouble, title: Words.shared.strings.couldntShowPhoto,
+                    message: isOutside(file) ? Words.shared.strings.damagedOrUnsupported : Words.shared.strings.onlyInICloudNow
+                ) {
                     Button(Words.shared.TRY_AGAIN) { attempt += 1 }
                 }
             } else if let progress {
@@ -824,9 +846,19 @@ private struct PhotoPage: View {
         .task(id: attempt) {
             guard image == nil else { return }
             failed = false
-            image = await Self.load(String(file.uri.dropFirst(5))) { p in Task { @MainActor in progress = p } }
+            if isOutside(file) {
+                image = await Self.read(file.uri)
+            } else {
+                image = await Self.load(String(file.uri.dropFirst(5))) { p in Task { @MainActor in progress = p } }
+            }
             failed = image == nil && !Task.isCancelled
         }
+    }
+
+    /// A photo opened from another app, decoded off the main actor at the size library photos load at.
+    @concurrent private static func read(_ uri: String) async -> sending UIImage? {
+        guard let url = URL(string: uri), let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return downsampled(source, maxSide: 3000)
     }
 
     /// Network is allowed only here: the person asked to see this one photo. Off the main actor, because Photos
@@ -975,7 +1007,7 @@ private struct DocumentPane: View {
         }
         .viewerBar(file) {
             // A file read directly already shows its text.
-            if file.kind == .doc && !readsDirectly(file) {
+            if file.kind == .doc && !readsDirectly(file) && !isOutside(file) {
                 Button {
                     reading = true
                 } label: {

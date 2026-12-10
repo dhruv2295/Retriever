@@ -11,4 +11,15 @@
             android:targetPackage="app.retriever"
             android:targetClass="app.retriever.MainActivity" />
     </shortcut>
+    <!-- The widget's star, for those without the widget. -->
+    <shortcut
+        android:shortcutId="starred"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_starred">
+        <intent
+            android:action="app.retriever.widget.OPEN_STARRED"
+            android:targetPackage="app.retriever"
+            android:targetClass="app.retriever.MainActivity" />
+    </shortcut>
 </shortcuts>

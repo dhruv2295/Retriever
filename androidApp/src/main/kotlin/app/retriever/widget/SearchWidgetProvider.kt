@@ -43,12 +43,10 @@ class SearchWidgetProvider : AppWidgetProvider() {
         }
 
         // Reuse the open activity (closing a viewer above it) so onNewIntent runs instead of the task just coming forward.
-        private fun open(context: Context, action: String, code: Int) = PendingIntent.getActivity(
-            context,
-            code,
-            Intent(context, MainActivity::class.java).setAction(action)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        internal fun openIntent(context: Context, action: String): Intent = Intent(context, MainActivity::class.java).setAction(action)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+        private fun open(context: Context, action: String, code: Int) =
+            PendingIntent.getActivity(context, code, openIntent(context, action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 }

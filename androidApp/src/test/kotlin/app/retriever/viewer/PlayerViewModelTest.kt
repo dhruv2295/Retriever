@@ -76,6 +76,15 @@ class PlayerViewModelTest {
         assertFalse(vm.player.playWhenReady)
     }
 
+    /** A recording plays on in the background (PlaybackService): leaving keeps it loaded and playing. */
+    @Test fun leavingKeepsARecordingPlaying() {
+        val vm = PlayerViewModel(ApplicationProvider.getApplicationContext(), handle(), PlayerRoute("content://media/talk.m4a", "audio/mp4", 0L, "talk.m4a"))
+        vm.player.play()
+        vm.onStop()
+        assertNotEquals(Player.STATE_IDLE, vm.player.playbackState)
+        assertTrue(vm.player.playWhenReady)
+    }
+
     @Test fun aPlayerErrorMovesTheStateToFailed() {
         val vm = PlayerViewModel(ApplicationProvider.getApplicationContext(), handle(), route)
         assertEquals(PlayerUi.Ready, vm.ui.value)

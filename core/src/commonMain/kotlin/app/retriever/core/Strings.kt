@@ -695,6 +695,15 @@ interface Strings {
     /** both apps: file action */
     val openInAnotherApp: String
 
+    /** Android: file action on a photo, in another app's editor */
+    val editPhoto: String
+
+    /** Android: file action on a photo: as the wallpaper, a contact's photo */
+    val setPhotoAs: String
+
+    /** Android: file action on a photo or PDF, to the system's print dialog */
+    val print: String
+
     /** both apps: file action / screen title */
     val fileInfo: String
 

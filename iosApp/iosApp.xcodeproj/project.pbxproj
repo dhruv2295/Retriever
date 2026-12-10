@@ -10,6 +10,7 @@
 		B1000001A0000000000000A1 /* MediaPipeTasksRetrieval in Frameworks */ = {isa = PBXBuildFile; productRef = B1000003A0000000000000A1 /* MediaPipeTasksRetrieval */; };
 		B1000004A0000000000000A1 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = B1000006A0000000000000A1 /* ZIPFoundation */; };
 		E1000002A0000000000000D1 /* THIRD_PARTY_NOTICES.md in Resources */ = {isa = PBXBuildFile; fileRef = E1000001A0000000000000D1 /* THIRD_PARTY_NOTICES.md */; };
+		A7000002A0000000000000B1 /* RetrieverWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A7000001A0000000000000B1 /* RetrieverWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -27,13 +28,35 @@
 			remoteGlobalIDString = 7419598121944259B394AAA2;
 			remoteInfo = Retriever;
 		};
+		A700000BA0000000000000B1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B230199D1B4F47B703EDB7BA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A7000006A0000000000000B1;
+			remoteInfo = RetrieverWidget;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A700000AA0000000000000B1 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A7000002A0000000000000B1 /* RetrieverWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		62FD2B4FDD2FDA301D6E81E6 /* Retriever.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Retriever.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C1000001A0000000000000F1 /* RetrieverTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RetrieverTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C2000001A0000000000000F1 /* RetrieverUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RetrieverUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E1000001A0000000000000D1 /* THIRD_PARTY_NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = THIRD_PARTY_NOTICES.md; path = ../THIRD_PARTY_NOTICES.md; sourceTree = SOURCE_ROOT; };
+		A7000001A0000000000000B1 /* RetrieverWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RetrieverWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -43,6 +66,13 @@
 				Info.plist,
 			);
 			target = 7419598121944259B394AAA2 /* Retriever */;
+		};
+		A7000005A0000000000000B1 /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = A7000006A0000000000000B1 /* RetrieverWidget */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -86,6 +116,27 @@
 			path = Configuration;
 			sourceTree = "<group>";
 		};
+		A7000003A0000000000000B1 /* RetrieverWidget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A7000005A0000000000000B1 /* PBXFileSystemSynchronizedBuildFileExceptionSet */,
+			);
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = RetrieverWidget;
+			sourceTree = "<group>";
+		};
+		A7000004A0000000000000B1 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -112,6 +163,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A7000008A0000000000000B1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -121,6 +179,7 @@
 				62FD2B4FDD2FDA301D6E81E6 /* Retriever.app */,
 				C1000001A0000000000000F1 /* RetrieverTests.xctest */,
 				C2000001A0000000000000F1 /* RetrieverUITests.xctest */,
+				A7000001A0000000000000B1 /* RetrieverWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -132,6 +191,8 @@
 				1A77955499A75E32F8D85CE3 /* Retriever */,
 				C1000003A0000000000000F1 /* RetrieverTests */,
 				C2000003A0000000000000F1 /* RetrieverUITests */,
+				A7000003A0000000000000B1 /* RetrieverWidget */,
+				A7000004A0000000000000B1 /* Shared */,
 				E1000001A0000000000000D1 /* THIRD_PARTY_NOTICES.md */,
 				0C87A4C7D0FCF67D4F8E4716 /* Products */,
 			);
@@ -148,13 +209,16 @@
 				291F6C151D958406ED36BCAE /* Sources */,
 				28956B9E945BEE9E75EF17BD /* Frameworks */,
 				FAA3C0B1E4A1BC0B9EB6921F /* Resources */,
+				A700000AA0000000000000B1 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A700000CA0000000000000B1 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				1A77955499A75E32F8D85CE3 /* Retriever */,
+				A7000004A0000000000000B1 /* Shared */,
 			);
 			name = Retriever;
 			packageProductDependencies = (
@@ -205,6 +269,27 @@
 			productReference = C2000001A0000000000000F1 /* RetrieverUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		A7000006A0000000000000B1 /* RetrieverWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A700000FA0000000000000B1 /* Build configuration list for PBXNativeTarget "RetrieverWidget" */;
+			buildPhases = (
+				A7000007A0000000000000B1 /* Sources */,
+				A7000008A0000000000000B1 /* Frameworks */,
+				A7000009A0000000000000B1 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A7000003A0000000000000B1 /* RetrieverWidget */,
+				A7000004A0000000000000B1 /* Shared */,
+			);
+			name = RetrieverWidget;
+			productName = RetrieverWidget;
+			productReference = A7000001A0000000000000B1 /* RetrieverWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -225,6 +310,9 @@
 					C2000005A0000000000000F1 = {
 						CreatedOnToolsVersion = 16.2;
 						TestTargetID = 7419598121944259B394AAA2;
+					};
+					A7000006A0000000000000B1 = {
+						CreatedOnToolsVersion = 27.2;
 					};
 				};
 			};
@@ -255,6 +343,7 @@
 				7419598121944259B394AAA2 /* Retriever */,
 				C1000005A0000000000000F1 /* RetrieverTests */,
 				C2000005A0000000000000F1 /* RetrieverUITests */,
+				A7000006A0000000000000B1 /* RetrieverWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -265,6 +354,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				E1000002A0000000000000D1 /* THIRD_PARTY_NOTICES.md in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A7000009A0000000000000B1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -314,6 +410,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A7000007A0000000000000B1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -326,6 +429,11 @@
 			isa = PBXTargetDependency;
 			target = 7419598121944259B394AAA2 /* Retriever */;
 			targetProxy = C2000002A0000000000000F1 /* PBXContainerItemProxy */;
+		};
+		A700000CA0000000000000B1 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A7000006A0000000000000B1 /* RetrieverWidget */;
+			targetProxy = A700000BA0000000000000B1 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -587,6 +695,52 @@
 			};
 			name = Release;
 		};
+		A700000DA0000000000000B1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "${TEAM_ID}";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = RetrieverWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Retriever;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).widget";
+				PRODUCT_NAME = RetrieverWidget;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A700000EA0000000000000B1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "${TEAM_ID}";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = RetrieverWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Retriever;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).widget";
+				PRODUCT_NAME = RetrieverWidget;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -622,6 +776,15 @@
 			buildConfigurations = (
 				C2000009A0000000000000F1 /* Debug */,
 				C200000AA0000000000000F1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A700000FA0000000000000B1 /* Build configuration list for PBXNativeTarget "RetrieverWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A700000DA0000000000000B1 /* Debug */,
+				A700000EA0000000000000B1 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
