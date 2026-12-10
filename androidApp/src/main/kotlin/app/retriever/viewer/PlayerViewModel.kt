@@ -57,8 +57,10 @@ class PlayerViewModel(context: Context, private val handle: SavedStateHandle, va
         .setWakeMode(if (audio) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NONE)
         .build()
         .apply {
-            // The notification and lock screen show the file's name, not tags inside it.
-            setMediaItem(MediaItem.Builder().setUri(route.uri).setMediaMetadata(MediaMetadata.Builder().setTitle(route.title).build()).build())
+            // The notification and lock screen show the file's name, not tags inside it. The app's name is the second line:
+            // without an artist, Android 17's media controls print "null" there.
+            val app = context.applicationInfo.loadLabel(context.packageManager)
+            setMediaItem(MediaItem.Builder().setUri(route.uri).setMediaMetadata(MediaMetadata.Builder().setTitle(route.title).setArtist(app).build()).build())
             // A saved position (a recreated entry after the process died) beats where the search hit pointed.
             seekTo(handle[POSITION] ?: route.startMs)
             prepare()
