@@ -46,6 +46,7 @@ import app.retriever.core.UpgradeStage
 import app.retriever.core.Words
 import app.retriever.home.HomeBody
 import app.retriever.home.HomeUi
+import app.retriever.missing
 import app.retriever.nav.Route
 import app.retriever.nav.SettingsRoute
 import app.retriever.shot
@@ -79,7 +80,7 @@ class SearchShotsTest {
     @get:Rule val rule = createComposeRule()
 
     private fun file(name: String, kind: Kind, days: Int = 1) =
-        SourceFile("demo:$name", name, "Documents", "application/octet-stream", kind, 1_200_000, 1_760_000_000_000 - days * 86_400_000L)
+        missing(SourceFile("demo:$name", name, "Documents", "application/octet-stream", kind, 1_200_000, 1_760_000_000_000 - days * 86_400_000L))
 
     private fun hit(id: Long, file: SourceFile, chunkId: Long = 0, locator: String = "", snippet: String? = null) =
         SearchEngine.Hit(file, id, chunkId, locator, snippet, 1.0 / id)

@@ -19,6 +19,7 @@ import app.retriever.core.SearchEngine
 import app.retriever.core.SourceFile
 import app.retriever.home.HomeBody
 import app.retriever.home.HomeUi
+import app.retriever.missing
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -55,7 +56,8 @@ class RecompositionTest {
 
     @After fun untrace() = Composer.setTracer(null)
 
-    private fun file(name: String, kind: Kind) = SourceFile("demo:$name", name, "Documents", "application/octet-stream", kind, 1_200_000, 1_760_000_000_000)
+    private fun file(name: String, kind: Kind) =
+        missing(SourceFile("demo:$name", name, "Documents", "application/octet-stream", kind, 1_200_000, 1_760_000_000_000))
 
     private fun hit(id: Long, file: SourceFile) = SearchEngine.Hit(file, id, 0, "", null, 1.0 / id)
 

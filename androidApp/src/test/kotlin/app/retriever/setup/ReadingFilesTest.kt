@@ -44,6 +44,7 @@ import app.retriever.core.SourceFile
 import app.retriever.core.StatusAction
 import app.retriever.core.Words
 import app.retriever.decidedStatus
+import app.retriever.missing
 import app.retriever.status.StatusActions
 import app.retriever.status.StatusContent
 import app.retriever.ui.Format
@@ -71,7 +72,9 @@ import java.io.ByteArrayOutputStream
 class ReadingFilesTest {
     @get:Rule val rule = createComposeRule()
 
-    private fun file(id: Int, kind: Kind = Kind.PHOTO) = SourceFile("demo:$id", "$id.jpg", "Photos", "image/jpeg", kind, 100, 1_760_000_000_000)
+    /** Files 1 to 5 have a picture ([thumbnails]); any other is gone and keeps its placeholder. */
+    private fun file(id: Int, kind: Kind = Kind.PHOTO) =
+        SourceFile("demo:$id", "$id.jpg", "Photos", "image/jpeg", kind, 100, 1_760_000_000_000).let { if (id in 1..5) it else missing(it) }
     private val recent = (1..4).map(::file)
 
     @Before fun thumbnails() = registerReadingThumbnails((1..5).map { "demo:$it" })

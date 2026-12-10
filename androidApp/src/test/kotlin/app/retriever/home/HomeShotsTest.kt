@@ -44,6 +44,7 @@ import app.retriever.core.StopReason
 import app.retriever.core.UpgradeStage
 import app.retriever.core.Words
 import app.retriever.core.YearMemory
+import app.retriever.missing
 import app.retriever.model.ModelRepository
 import app.retriever.model.ModelState
 import app.retriever.model.UpgradeActions
@@ -88,7 +89,7 @@ class HomeShotsTest {
     private val now = System.currentTimeMillis()
 
     private fun file(name: String, kind: Kind, folder: String, days: Int, size: Long) =
-        SourceFile("demo:$name", name, folder, "application/octet-stream", kind, size, now - days * 86_400_000L)
+        missing(SourceFile("demo:$name", name, folder, "application/octet-stream", kind, size, now - days * 86_400_000L))
 
     private val counts = mapOf(
         Kind.SCREENSHOT to 96L,
@@ -103,7 +104,7 @@ class HomeShotsTest {
     /** The newest [n] pictures, every fourth a video. */
     private fun media(n: Int) = (1..n).map {
         val taken = now - it * 86_400_000L
-        SourceFile("demo:p$it", "p$it", "Camera", "image/jpeg", if (it % 4 == 0) Kind.VIDEO else Kind.PHOTO, 3_000_000, taken, takenAt = taken)
+        missing(SourceFile("demo:p$it", "p$it", "Camera", "image/jpeg", if (it % 4 == 0) Kind.VIDEO else Kind.PHOTO, 3_000_000, taken, takenAt = taken))
     }
 
     private val facts = HomeFacts(
@@ -126,7 +127,7 @@ class HomeShotsTest {
     private val day = LocalDate.of(2026, 10, 17)
 
     private fun memory(year: Int, photos: Long, videos: Long) =
-        YearMemory(year, photos, videos, SourceFile("demo:m$year", "m$year", "Camera", "image/jpeg", Kind.PHOTO, 1_000_000, 1L, takenAt = 1L))
+        YearMemory(year, photos, videos, missing(SourceFile("demo:m$year", "m$year", "Camera", "image/jpeg", Kind.PHOTO, 1_000_000, 1L, takenAt = 1L)))
 
     private val memories = listOf(memory(2023, 8, 0), memory(2021, 0, 1), memory(2019, 3, 2))
 

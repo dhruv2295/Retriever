@@ -59,6 +59,7 @@ import app.retriever.core.Words
 import app.retriever.core.motion.MascotMood
 import app.retriever.decidedStatus
 import app.retriever.home.HomeUi
+import app.retriever.missing
 import app.retriever.search.SearchActions
 import app.retriever.search.SearchPane
 import app.retriever.search.SearchUi
@@ -564,7 +565,7 @@ class SetupStatusShotsTest {
         assertEquals((SamplePile.dy(2) - SamplePile.dy(0)) * scale, (centre(2).y - centre(0).y) / dp, 0.5f)
     }
 
-    private fun file(name: String, kind: Kind) = SourceFile("demo:$name", name, "Pictures", "image/png", kind, 120_000, 1_760_000_000_000)
+    private fun file(name: String, kind: Kind) = missing(SourceFile("demo:$name", name, "Pictures", "image/png", kind, 120_000, 1_760_000_000_000))
 
     private val answered = scoped.answered(
         "boarding pass",
