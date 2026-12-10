@@ -19,6 +19,7 @@ import app.retriever.core.SourceFile
 import app.retriever.core.Store
 import app.retriever.files.Selection
 import app.retriever.files.SelectionBar
+import app.retriever.missing
 import app.retriever.nav.BrowseRoute
 import app.retriever.shot
 import app.retriever.ui.Format
@@ -37,7 +38,7 @@ class BrowseShotsTest {
 
     private fun stored(i: Int, kind: Kind, ext: String) = Store.StoredFile(
         id = i.toLong(),
-        file = SourceFile("demo:$i", "Item $i.$ext", "Camera", "application/octet-stream", kind, 1_200_000L * i, 1_760_000_000_000 - i * 86_400_000L),
+        file = missing(SourceFile("demo:$i", "Item $i.$ext", "Camera", "application/octet-stream", kind, 1_200_000L * i, 1_760_000_000_000 - i * 86_400_000L)),
         attempts = 0,
         state = FileState.INDEXED,
         contentRead = true,

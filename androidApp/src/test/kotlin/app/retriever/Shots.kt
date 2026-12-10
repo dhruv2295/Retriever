@@ -11,13 +11,27 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
+import androidx.core.net.toUri
+import app.retriever.core.SourceFile
 import app.retriever.ui.RetrieverTheme
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import java.io.File
+import java.io.FileNotFoundException
 
 /** Call before setContent: text at 1.5x needs a taller window than the phone's so every fixture row is visible. */
 fun tallWindowForBigText(fontScale: Float) {
     if (fontScale != 1f) RuntimeEnvironment.setQualifiers("+h1600dp")
+}
+
+/**
+ * [file] as a fixture with nothing behind it: opening it fails as a deleted file's does on a phone, so its cell keeps the
+ * placeholder. Unregistered, Robolectric opens a stream that throws on read inside the native image decoder, which
+ * prints every failure to stderr.
+ */
+fun missing(file: SourceFile): SourceFile = file.also {
+    val uri = it.uri
+    shadowOf(RuntimeEnvironment.getApplication().contentResolver).registerInputStreamSupplier(uri.toUri()) { throw FileNotFoundException(uri) }
 }
 
 /** Saves the rendered content as androidApp/build/shots/[name].png (Gradle runs unit tests from the module directory). */
