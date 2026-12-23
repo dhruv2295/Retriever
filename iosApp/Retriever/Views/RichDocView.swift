@@ -700,8 +700,26 @@ struct LinesPane: View {
                 // No language, so a wrapped line breaks without the hyphens prose gets: they would read as part of the code.
                 .typesettingLanguage(.explicit(Locale.Language(identifier: "zxx")))
                 .textSelection(.enabled)
+                .scrollTargetLayout()
                 .padding()
             }
+            .modifier(HoldTopRow(wrap: wrap))
+        }
+    }
+}
+
+/// Keeps the top row in place when Wrap lines changes every row's height. A view of its own, so a scroll that moves
+/// the top row doesn't run the list's body again.
+private struct HoldTopRow: ViewModifier {
+    let wrap: Bool
+    @State private var top: Int?
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content
+                .scrollPosition(id: $top, anchor: .topLeading)
+                // The position alone isn't kept when the scroll view also changes its axes.
+                .onChange(of: wrap) { proxy.scrollTo(top, anchor: .topLeading) }
         }
     }
 }
