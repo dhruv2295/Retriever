@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +80,7 @@ import app.retriever.core.Words
 import app.retriever.core.codeLines
 import app.retriever.core.columnChars
 import app.retriever.core.highlightTerms
+import app.retriever.core.htmlHasScripts
 import app.retriever.core.maxLineNumber
 import app.retriever.core.parseCsv
 import app.retriever.core.parseMarkdown
@@ -161,24 +163,27 @@ internal fun plainParagraphs(text: String): List<String> {
 
 /**
  * A rich document's formatted view, or its source when [rawMode]; [find] is the Find bar's text, else the search the
- * file was opened from is marked. [padding] is the scaffold's, its top already taken by the caller.
+ * file was opened from is marked. [padding] is the scaffold's, its top already taken by the caller. [wrap] folds code
+ * lines to the width; [scripts] runs an HTML page's own scripts, asked for with [onRunScripts].
  */
 @Composable
-internal fun RichDoc(ui: DocUi.Rich, padding: PaddingValues, rawMode: Boolean, find: String) {
+internal fun RichDoc(ui: DocUi.Rich, padding: PaddingValues, rawMode: Boolean, find: String, wrap: Boolean, scripts: Boolean, onRunScripts: () -> Unit) {
     val finder = remember(find, ui.query) { DocFinder(find.ifBlank { ui.query }) }
     val searching = find.isNotBlank()
     val raw = rawMode && ui.kind.supportsRawToggle
     val table = remember(ui.rawText, ui.kind) { if (ui.kind == DocKind.CSV) parseCsv(ui.rawText) else null }
+    val scripted = remember(ui.rawText, ui.kind) { ui.kind == DocKind.HTML && htmlHasScripts(ui.rawText) }
     Column(Modifier.fillMaxSize()) {
         if (ui.truncated || (!raw && table?.truncated == true)) TruncatedBanner()
+        if (scripted && !raw && !scripts) NoticeBanner(Words.strings.scriptsOff, Words.strings.runScripts to onRunScripts)
         Box(Modifier.weight(1f)) {
             when {
-                raw -> CodeView(ui.rawText, ui.kind == DocKind.JSON, finder, searching, padding, "raw")
+                raw -> CodeView(ui.rawText, ui.kind == DocKind.JSON, finder, searching, padding, "raw", wrap)
                 ui.kind == DocKind.MARKDOWN -> MarkdownView(ui.rawText, finder, searching, padding)
-                ui.kind == DocKind.HTML -> HtmlPreview(ui.rawText, find, padding)
+                ui.kind == DocKind.HTML -> HtmlPreview(ui.rawText, find, padding, scripts)
                 ui.kind == DocKind.CSV && table != null -> CsvView(table, finder, searching, padding)
-                ui.kind == DocKind.JSON -> CodeView(remember(ui.rawText) { prettyJson(ui.rawText) }, true, finder, searching, padding, "json")
-                ui.kind == DocKind.CODE -> CodeView(ui.rawText, false, finder, searching, padding, "code")
+                ui.kind == DocKind.JSON -> CodeView(remember(ui.rawText) { prettyJson(ui.rawText) }, true, finder, searching, padding, "json", wrap)
+                ui.kind == DocKind.CODE -> CodeView(ui.rawText, false, finder, searching, padding, "code", wrap)
                 else -> PlainView(ui.rawText, finder, searching, padding)
             }
         }
@@ -187,16 +192,21 @@ internal fun RichDoc(ui: DocUi.Rich, padding: PaddingValues, rawMode: Boolean, f
 
 /** "Showing the start of a large file", above a preview that was cut. */
 @Composable
-internal fun TruncatedBanner() {
+internal fun TruncatedBanner() = NoticeBanner(Words.strings.previewTruncated)
+
+/** A line of notice above a preview, with an optional [action] button at its end. */
+@Composable
+private fun NoticeBanner(text: String, action: Pair<String, () -> Unit>? = null) {
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = if (action == null) 8.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_info), contentDescription = null, modifier = Modifier.size(18.dp))
             Text(
-                Words.strings.previewTruncated,
+                text,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.padding(start = 8.dp),
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
             )
+            if (action != null) TextButton(onClick = action.second) { Text(action.first) }
         }
     }
 }
@@ -285,13 +295,12 @@ private fun findMark(): SpanStyle {
     }
 }
 
-/** A tint per token kind from the theme, so code reads the same in light and dark. */
+/** A tint per token kind from the theme, so code reads the same in light and dark; plain text keeps the line's own color. */
 @Composable
 private fun tokenStyles(isJson: Boolean): Map<TokenKind, SpanStyle> {
     val c = MaterialTheme.colorScheme
     return remember(c, isJson) {
         mapOf(
-            TokenKind.PLAIN to SpanStyle(color = c.onSurface),
             TokenKind.KEYWORD to if (isJson) SpanStyle(color = c.secondary) else SpanStyle(color = c.primary, fontWeight = FontWeight.SemiBold),
             TokenKind.STRING to SpanStyle(color = c.tertiary),
             TokenKind.NUMBER to SpanStyle(color = c.secondary),
@@ -302,24 +311,34 @@ private fun tokenStyles(isJson: Boolean): Map<TokenKind, SpanStyle> {
 }
 
 private fun tintedLine(line: String, isJson: Boolean, styles: Map<TokenKind, SpanStyle>, finder: DocFinder, mark: SpanStyle) = buildAnnotatedString {
-    tokenizeCodeLine(line, isJson).forEach { token -> withStyle(styles.getValue(token.kind)) { append(token.text) } }
+    tokenizeCodeLine(line, isJson).forEach { token ->
+        val style = styles[token.kind]
+        if (style == null) append(token.text) else withStyle(style) { append(token.text) }
+    }
     markFound(line, finder, mark)
 }
 
-private val CODE_TEXT = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp)
+// No line height: one-line rows never showed it (it is trimmed from a text's first and last line), so a wrapped row's
+// inner lines would sit further apart than the rows do.
+private val CODE_TEXT = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp)
 
-/** Code, JSON or a file's source: numbered, tinted lines that scroll sideways, each line a match of Find. */
+/**
+ * Code, JSON or a file's source: numbered, tinted lines, each line a match of Find. They scroll sideways, or fold to the
+ * width when [wrap].
+ */
 @Composable
-private fun CodeView(text: String, isJson: Boolean, finder: DocFinder, searching: Boolean, padding: PaddingValues, key: String) {
+private fun CodeView(text: String, isJson: Boolean, finder: DocFinder, searching: Boolean, padding: PaddingValues, key: String, wrap: Boolean) {
     val lines = remember(text) { codeLines(text) }
     val matches = remember(lines, finder) { lines.indices.filter { finder.hits(lines[it].text) } }
     val digits = remember(lines) { maxLineNumber(lines).toString().length }
     val styles = tokenStyles(isJson)
     val mark = findMark()
     val colors = MaterialTheme.colorScheme
-    FindableList(lines.size, matches, matches.firstOrNull() ?: 0, padding, searching, key, wide = true) { i, current ->
+    FindableList(lines.size, matches, matches.firstOrNull() ?: 0, padding, searching, key, wide = !wrap) { i, current ->
         val line = lines[i]
-        val shown = remember(line, finder, styles, mark) { tintedLine(line.text, isJson, styles, finder, mark) }
+        val shown = remember(line, finder, styles, mark) {
+            if (line.split) finder.marked(line.text, mark) else tintedLine(line.text, isJson, styles, finder, mark)
+        }
         Row(
             Modifier.height(IntrinsicSize.Min).then(if (current) Modifier.background(colors.secondaryContainer.copy(alpha = 0.45f)) else Modifier),
         ) {
@@ -332,7 +351,14 @@ private fun CodeView(text: String, isJson: Boolean, finder: DocFinder, searching
                 modifier = Modifier.fillMaxHeight().background(colors.surfaceContainerLow)
                     .padding(horizontal = 8.dp).width((digits * 8 + 4).dp),
             )
-            Text(shown, style = CODE_TEXT, softWrap = false, maxLines = 1, modifier = Modifier.padding(start = 12.dp, end = 16.dp))
+            Text(
+                shown,
+                style = CODE_TEXT,
+                color = colors.onSurface,
+                softWrap = wrap,
+                maxLines = if (wrap) Int.MAX_VALUE else 1,
+                modifier = Modifier.padding(start = 12.dp, end = 16.dp),
+            )
         }
     }
 }
@@ -588,15 +614,16 @@ private class OfflineClient : WebViewClient() {
 }
 
 /**
- * An HTML file shown as a page, offline and inert: no scripts, no network, no files, links that go nowhere, in the
- * theme's colors. [find] is searched in the page, stepped with the match pill.
+ * An HTML file shown as a page, offline: it loads nothing from the network or a file, its links go nowhere, and it is in
+ * the theme's colors. Its own inline scripts run only with [scripts]; what they load is blocked too, but not WebRTC.
+ * [find] is searched in the page, stepped with the match pill.
  */
 @Composable
-private fun HtmlPreview(raw: String, find: String, padding: PaddingValues) {
+private fun HtmlPreview(raw: String, find: String, padding: PaddingValues, scripts: Boolean) {
     val c = MaterialTheme.colorScheme
     val dark = c.background.luminance() < 0.5f
-    val html = remember(raw, dark, c) {
-        wrapHtmlForOfflinePreview(raw, dark, c.background.hex(), c.onBackground.hex(), c.primary.hex(), c.surfaceContainerHigh.hex())
+    val html = remember(raw, dark, c, scripts) {
+        wrapHtmlForOfflinePreview(raw, dark, c.background.hex(), c.onBackground.hex(), c.primary.hex(), c.surfaceContainerHigh.hex(), scripts)
     }
     var web by remember { mutableStateOf<WebView?>(null) }
     var found by remember { mutableStateOf(0 to 0) }
@@ -606,7 +633,6 @@ private fun HtmlPreview(raw: String, find: String, padding: PaddingValues) {
             factory = { context ->
                 WebView(context).apply {
                     settings.apply {
-                        javaScriptEnabled = false
                         blockNetworkLoads = true
                         blockNetworkImage = true
                         allowFileAccess = false
@@ -628,6 +654,7 @@ private fun HtmlPreview(raw: String, find: String, padding: PaddingValues) {
             update = { view ->
                 if (view.tag != html) {
                     view.tag = html
+                    view.settings.javaScriptEnabled = scripts
                     view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
                 }
             },

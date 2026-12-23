@@ -1857,6 +1857,15 @@ interface Strings {
 
     /** Document viewer: notice that only the beginning of a large file is shown */
     val previewTruncated: String
+
+    /** Document viewer: switch that wraps long lines of code or source to the screen's width */
+    val wrapLines: String
+
+    /** Document viewer: notice over an HTML page whose scripts are not being run */
+    val scriptsOff: String
+
+    /** Document viewer: button that runs the HTML page's own scripts */
+    val runScripts: String
 }
 
 /**

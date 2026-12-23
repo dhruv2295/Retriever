@@ -1012,10 +1012,24 @@ private fun isJsonLiteral(s: String, start: Int, end: Int): Boolean {
  * `<!DOCTYPE>`: the parser hoists them into the implicit `<head>` before any comment, tag or content, so no `<head>`
  * hidden in a comment can make anything load before the policy. A fragment is wrapped in a full document. Colors are
  * `#rgb`/`#rrggbb` (alpha allowed); anything else falls back.
+ *
+ * With [scripts], the page keeps its own inline scripts and the policy lets them run, for a page that draws itself.
+ * Nothing else opens: still nothing from outside the page, no script by address, no `eval`. The policy does not stop
+ * WebRTC, so the web view itself must keep the page off the network.
  */
-fun wrapHtmlForOfflinePreview(rawHtml: String, dark: Boolean, bgHex: String, fgHex: String, linkHex: String, surfaceHex: String): String {
-    val html = removeTags(removeScripts(rawHtml), "meta") { it.contains("http-equiv", ignoreCase = true) && it.contains("refresh", ignoreCase = true) }
-    val head = offlineHead(dark, bgHex, fgHex, linkHex, surfaceHex)
+fun wrapHtmlForOfflinePreview(
+    rawHtml: String,
+    dark: Boolean,
+    bgHex: String,
+    fgHex: String,
+    linkHex: String,
+    surfaceHex: String,
+    scripts: Boolean = false,
+): String {
+    val html = removeTags(if (scripts) rawHtml else removeScripts(rawHtml), "meta") {
+        it.contains("http-equiv", ignoreCase = true) && it.contains("refresh", ignoreCase = true)
+    }
+    val head = offlineHead(dark, bgHex, fgHex, linkHex, surfaceHex, scripts)
     val start = prologEnd(html)
     if (start > 0 || findTag(html, "html", 0) >= 0 || findTag(html, "head", 0) >= 0 || findTag(html, "body", 0) >= 0) {
         return html.substring(0, start) + head + html.substring(start)
@@ -1034,13 +1048,16 @@ private fun prologEnd(html: String): Int {
 
 private const val OFFLINE_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;"
 
-private fun offlineHead(dark: Boolean, bgHex: String, fgHex: String, linkHex: String, surfaceHex: String): String {
+/** Whether [html] holds a `<script>`: a page that may show little until its scripts run. */
+fun htmlHasScripts(html: String): Boolean = findTag(html, "script", 0) >= 0
+
+private fun offlineHead(dark: Boolean, bgHex: String, fgHex: String, linkHex: String, surfaceHex: String, scripts: Boolean): String {
     val bg = cssColor(bgHex, if (dark) "#121212" else "#ffffff")
     val fg = cssColor(fgHex, if (dark) "#e6e6e6" else "#1a1a1a")
     val link = cssColor(linkHex, if (dark) "#8ab4f8" else "#1a5fb4")
     val surface = cssColor(surfaceHex, if (dark) "#2a2a2a" else "#f0f0f0")
     val scheme = if (dark) "dark" else "light"
-    return "<meta http-equiv=\"Content-Security-Policy\" content=\"$OFFLINE_CSP\">" +
+    return "<meta http-equiv=\"Content-Security-Policy\" content=\"$OFFLINE_CSP${if (scripts) " script-src 'unsafe-inline';" else ""}\">" +
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
         "<style>" +
         ":root{color-scheme:$scheme;}" +
@@ -1112,8 +1129,12 @@ private fun removeTags(html: String, name: String, drop: (String) -> Boolean): S
 // ---------------------------------------------------------------------------------------------------------------------
 // Code
 
-/** A row of a code view: a line's 1-based [number], or null on the continuation of a line too long for one row. */
-data class CodeLine(val number: Int?, val text: String)
+/**
+ * A row of a code view: a line's 1-based [number], or null on the continuation of a line too long for one row. Every row
+ * of such a line is [split]. It is data or minified code, drawn untinted: a row of hundreds of numbers is hundreds of
+ * color spans, and laying those out as it scrolls in takes several frames.
+ */
+data class CodeLine(val number: Int?, val text: String, val split: Boolean = false)
 
 /**
  * [text]'s lines, numbered from 1; any line break ends one, and a trailing one adds no empty last line. A line longer
@@ -1130,7 +1151,7 @@ fun codeLines(text: String, maxLineChars: Int = 1_000): List<CodeLine> {
         do {
             var end = minOf(start + piece, line.length)
             if (end < line.length && line[end - 1].isHighSurrogate()) end--
-            out += CodeLine(if (start == 0) n + 1 else null, line.substring(start, end))
+            out += CodeLine(if (start == 0) n + 1 else null, line.substring(start, end), split = line.length > piece)
             start = end
         } while (start < line.length)
     }

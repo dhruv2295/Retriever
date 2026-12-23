@@ -1,6 +1,6 @@
 // Ported from Retriever's Android DocScreen.kt (same project): a text file read from its own bytes and shown formatted,
 // with a toggle back to its raw source. Modified for iOS: Markdown, CSV and code drawn in SwiftUI, HTML in a WKWebView
-// that runs no script and loads nothing from outside the page.
+// that loads nothing from outside the page and runs no script until asked to.
 
 import RetrieverCore
 import SwiftUI
@@ -31,6 +31,8 @@ struct DocContent {
     let rowTexts: [String]
     /// The longest cell of each column, in characters.
     let columnChars: [Int]
+    /// An HTML page with scripts of its own: it may show little until they run.
+    let scripted: Bool
 
     /// What Find steps through in `pane`: blocks, rows or lines.
     func segments(_ pane: DocPane) -> [String] {
@@ -99,7 +101,8 @@ enum RichDoc {
         let drawnAsLines = ![.markdown, .csv, .html].contains(kind)
         return DocContent(
             text: text, truncated: truncated, lines: drawnAsLines ? DocRenderKt.codeLines(text: text, maxLineChars: rowChars) : nil, pretty: pretty,
-            blocks: blocks, blockTexts: blocks.map { DocRenderKt.plainText($0) }, table: table, rowTexts: rowTexts, columnChars: columnChars)
+            blocks: blocks, blockTexts: blocks.map { DocRenderKt.plainText($0) }, table: table, rowTexts: rowTexts, columnChars: columnChars,
+            scripted: kind == .html && DocRenderKt.htmlHasScripts(html: text))
     }
 
     /// `text`'s numbered rows, built off the main actor when raw source is first asked for.
@@ -242,9 +245,10 @@ enum RichDoc {
         return String(format: "#%02x%02x%02x", byte(r), byte(g), byte(b))
     }
 
-    /// The page made safe to show offline, in the app's colors.
-    @concurrent static func offlineHTML(_ html: String, dark: Bool, colors: [String]) async -> String {
-        DocRenderKt.wrapHtmlForOfflinePreview(rawHtml: html, dark: dark, bgHex: colors[0], fgHex: colors[1], linkHex: colors[2], surfaceHex: colors[3])
+    /// The page made safe to show offline, in the app's colors; with `scripts`, it keeps its own inline scripts.
+    @concurrent static func offlineHTML(_ html: String, dark: Bool, colors: [String], scripts: Bool = false) async -> String {
+        DocRenderKt.wrapHtmlForOfflinePreview(
+            rawHtml: html, dark: dark, bgHex: colors[0], fgHex: colors[1], linkHex: colors[2], surfaceHex: colors[3], scripts: scripts)
     }
 }
 
@@ -268,6 +272,11 @@ struct RichDocView: View {
     /// Each new value opens the web view's own find bar.
     @State private var findInPage: UUID?
     @State private var html: String?
+    /// The page's own scripts run: asked for each time the file is opened.
+    @State private var scripts = false
+    /// Code lines fold to the width; the choice holds from file to file until the app restarts, as on Android.
+    @State private var wrap = RichDocView.wrapLines
+    private static var wrapLines = false
     @State private var copied = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(FileActions.self) private var actions: FileActions?
@@ -314,6 +323,7 @@ struct RichDocView: View {
                 if let content { tools(content) }
             }
         }
+        .onChange(of: wrap) { _, now in Self.wrapLines = now }
         .task {
             guard content == nil, !failed else { return }
             let loaded = await RichDoc.load(url, name: file.name, mime: file.mime)
@@ -333,12 +343,12 @@ struct RichDocView: View {
             match = 0
             if let first = found.first { jump = PageJump(page: first) }
         }
-        .task(id: [colorScheme == .dark, content != nil]) {
+        .task(id: [colorScheme == .dark, content != nil, scripts]) {
             guard kind == .html, let text = content?.text else { return }
             let dark = colorScheme == .dark
             let link = UIColor(Color.accentColor)
             let colors = [UIColor.systemBackground, .label, link, .secondarySystemBackground].map { RichDoc.hex($0, dark: dark) }
-            let page = await RichDoc.offlineHTML(text, dark: dark, colors: colors)
+            let page = await RichDoc.offlineHTML(text, dark: dark, colors: colors, scripts: scripts)
             if !Task.isCancelled { html = page }
         }
         .task(id: copied) {
@@ -355,7 +365,25 @@ struct RichDocView: View {
                 switch pane {
                 case .markdown: MarkdownPane(blocks: content.blocks, terms: terms, active: active, truncated: content.truncated)
                 case .html:
-                    if let html { HTMLPane(html: html, find: findInPage).ignoresSafeArea(edges: .bottom) } else { ProgressView() }
+                    if let html {
+                        VStack(spacing: 0) {
+                            if content.scripted && !scripts {
+                                HStack {
+                                    Note(Words.shared.strings.scriptsOff)
+                                    Spacer()
+                                    // A web view runs scripts or not for its whole life: with no page to show, this one goes,
+                                    // and the page built with its scripts gets a new one.
+                                    Button(Words.shared.strings.runScripts) { (scripts, self.html) = (true, nil) }
+                                }
+                                .padding(.horizontal)
+                                .padding(.vertical, 8)
+                                .background(.bar)
+                            }
+                            HTMLPane(html: html, find: findInPage, scripts: scripts).ignoresSafeArea(edges: .bottom)
+                        }
+                    } else {
+                        ProgressView()
+                    }
                 case .csv:
                     if let table = content.table {
                         CSVPane(table: table, columnChars: content.columnChars, terms: terms, active: active, truncated: content.truncated)
@@ -364,7 +392,18 @@ struct RichDocView: View {
                     if let lines = content.lines { LinesPane(lines: lines, style: .plain, terms: terms, active: active, truncated: content.truncated) }
                 case .source(let pretty, let json, let tint):
                     if let lines = pretty ? content.pretty : content.lines {
-                        LinesPane(lines: lines, style: .source(json: json, tint: tint), terms: terms, active: active, truncated: content.truncated)
+                        LinesPane(lines: lines, style: .source(json: json, tint: tint), terms: terms, active: active, truncated: content.truncated, wrap: wrap)
+                            // Not in the bar: a phone's bar is full, and one more item pushes the file's name out. An inset,
+                            // so the last lines scroll clear of it.
+                            .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+                                Toggle(isOn: $wrap) { Label(Words.shared.strings.wrapLines, systemImage: "arrow.turn.down.left") }
+                                    .toggleStyle(.button)
+                                    .labelStyle(.iconOnly)
+                                    .buttonBorderShape(.circle)
+                                    .controlSize(.large)
+                                    .background(.regularMaterial, in: Circle())
+                                    .padding()
+                            }
                     } else {
                         ProgressView()
                     }
@@ -611,6 +650,8 @@ struct LinesPane: View {
     let terms: [String]
     let active: Int?
     let truncated: Bool
+    /// Source lines fold to the width instead of scrolling sideways.
+    var wrap = false
     @ScaledMetric(relativeTo: .callout) private var digitWidth = 9.0
 
     var body: some View {
@@ -633,7 +674,7 @@ struct LinesPane: View {
         case .source(let json, let tint):
             // The highest number, not the last row's: a long last line ends in unnumbered rows.
             let gutter = CGFloat(String(DocRenderKt.maxLineNumber(lines: lines)).count) * digitWidth
-            ScrollView([.horizontal, .vertical]) {
+            ScrollView(wrap ? .vertical : [.horizontal, .vertical]) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if truncated { Note(Words.shared.strings.previewTruncated).padding(.bottom, 8) }
                     ForEach(lines.indices, id: \.self) { i in
@@ -645,15 +686,18 @@ struct LinesPane: View {
                                 .accessibilityHidden(true)
                             Text(
                                 RichDoc.mark(
-                                    tint ? RichDoc.tinted(line.text, json: json) : AttributedString(line.text.isEmpty ? " " : line.text), terms: terms,
+                                    tint && !line.split ? RichDoc.tinted(line.text, json: json) : AttributedString(line.text.isEmpty ? " " : line.text), terms: terms,
                                     active: active == i)
                             )
-                            .fixedSize()
+                            .fixedSize(horizontal: !wrap, vertical: true)
                         }
+                        .frame(maxWidth: wrap ? .infinity : nil, alignment: .leading)
                         .id(i)
                     }
                 }
                 .font(.system(.callout, design: .monospaced))
+                // No language, so a wrapped line breaks without the hyphens prose gets: they would read as part of the code.
+                .typesettingLanguage(.explicit(Locale.Language(identifier: "zxx")))
                 .textSelection(.enabled)
                 .padding()
             }
@@ -666,10 +710,12 @@ struct LinesPane: View {
 /// The page in a web view that runs no script and loads nothing: core's wrapper strips scripts and refreshes and adds a
 /// Content-Security-Policy that allows only inline styles and data: images and fonts, a content rule list blocks every
 /// load but data: and about: whatever the page says, and every navigation after the page itself is cancelled. The page
-/// loads only once the rule list is in place.
+/// loads only once the rule list is in place. With `scripts`, the page keeps and runs its own inline scripts, for one
+/// that draws itself; the loads and navigations stay blocked.
 private struct HTMLPane: UIViewRepresentable {
     let html: String
     let find: UUID?
+    let scripts: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -677,7 +723,11 @@ private struct HTMLPane: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         let content = WKUserContentController()
         configuration.userContentController = content
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = scripts
+        // The rule list stops what a script loads, but not WebRTC: a page with a peer's address written in sent UDP
+        // packets out. Lockdown Mode takes WebRTC away from the page (with WebGL, WebAssembly and the JIT). Only ever
+        // set on: WebKit throws when an app that is no browser turns it off.
+        if scripts { configuration.defaultWebpagePreferences.isLockdownModeEnabled = true }
         configuration.websiteDataStore = .nonPersistent()
         configuration.dataDetectorTypes = []
         let view = WKWebView(frame: .zero, configuration: configuration)

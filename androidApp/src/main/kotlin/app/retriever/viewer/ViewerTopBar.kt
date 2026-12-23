@@ -1,13 +1,18 @@
 package app.retriever.viewer
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.BottomAppBar
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -24,6 +29,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.retriever.R
@@ -49,11 +58,14 @@ internal fun starFitsInBar(screenWidthDp: Int) = screenWidthDp >= STAR_IN_BAR_DP
 /** A viewer shown beside its list: [toggle] gives it the whole window, or the list its pane back. */
 class PaneExpand(val expanded: Boolean, val toggle: () -> Unit)
 
+/** A viewer's own on/off choice (a reader's Wrap lines): in the bar where Star fits or the file has no menu, else first in the menu. */
+internal class BarSwitch(val label: String, @param:DrawableRes val icon: Int, val on: Boolean, val flip: () -> Unit)
+
 /**
  * Every viewer's bar: Back (or [navigationIcon]), the filename over an optional [subtitle], then the viewer's own
  * [extraActions], Share, Star and the file menu. [onBack] also closes the viewer when its file is deleted or renamed away.
  * [onSubtitleClick] makes the subtitle a button, said as [subtitleClickLabel]. [similar] adds Find similar: in the bar
- * where Star fits there too, else in the menu.
+ * where Star fits there too, else in the menu; a [switch] sits the same way.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,6 +84,7 @@ internal fun ViewerTopBar(
     onSubtitleClick: (() -> Unit)? = null,
     subtitleClickLabel: String? = null,
     similar: (() -> Unit)? = null,
+    switch: BarSwitch? = null,
     extraActions: @Composable RowScope.() -> Unit = {},
 ) {
     TopAppBar(
@@ -103,14 +116,27 @@ internal fun ViewerTopBar(
                     }
                 }
             }
-            ViewerActions(uri, stars, onBack, similar)
+            ViewerActions(uri, stars, onBack, similar, switch)
         },
         colors = colors,
     )
 }
 
 @Composable
-private fun RowScope.ViewerActions(uri: String, stars: Starring, onDeleted: () -> Unit, similar: (() -> Unit)?) {
+private fun SwitchButton(switch: BarSwitch) = IconToggleButton(
+    checked = switch.on,
+    onCheckedChange = { switch.flip() },
+    // A filled circle while on: the theme's primary alone is too close to the other icons to read as on.
+    colors = IconButtonDefaults.iconToggleButtonColors(
+        checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+        checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ),
+) {
+    Icon(painterResource(switch.icon), contentDescription = switch.label)
+}
+
+@Composable
+private fun RowScope.ViewerActions(uri: String, stars: Starring, onDeleted: () -> Unit, similar: (() -> Unit)?, switch: BarSwitch?) {
     val retriever = remember { KoinPlatform.getKoinOrNull()?.getOrNull<Retriever>() }
     val host: FileActions = koinInject()
     var file by remember(uri) { mutableStateOf<SourceFile?>(null) }
@@ -121,6 +147,7 @@ private fun RowScope.ViewerActions(uri: String, stars: Starring, onDeleted: () -
         outside = file == null
     }
     val wide = starFitsInBar(with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value.toInt() })
+    if (switch != null && (outside || wide)) SwitchButton(switch)
     if (outside) {
         similar?.let { IconButton(onClick = it) { Icon(painterResource(R.drawable.ic_image_search), contentDescription = Words.strings.findSimilar) } }
         return
@@ -138,6 +165,22 @@ private fun RowScope.ViewerActions(uri: String, stars: Starring, onDeleted: () -
         IconButton(enabled = file != null, onClick = open) { Icon(painterResource(R.drawable.ic_more_vert), contentDescription = Words.strings.moreOptions) }
     }) { dismiss ->
         val shown = file ?: return@PressMenu
+        if (switch != null && !wide) {
+            DropdownMenuItem(
+                text = { Text(switch.label) },
+                leadingIcon = { Icon(painterResource(switch.icon), contentDescription = null) },
+                trailingIcon = { if (switch.on) Icon(painterResource(R.drawable.ic_check), contentDescription = null) },
+                modifier = Modifier.semantics {
+                    role = Role.Checkbox
+                    toggleableState = ToggleableState(switch.on)
+                },
+                onClick = {
+                    dismiss()
+                    switch.flip()
+                },
+            )
+            HorizontalDivider()
+        }
         FileActionItems(shown, dismiss, starred = on, onStar = { stars.set(uri, it) }, onDeleted = onDeleted, similar = similar.takeUnless { wide })
     }
 }

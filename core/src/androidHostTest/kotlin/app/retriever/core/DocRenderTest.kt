@@ -140,6 +140,21 @@ class DocRenderTest {
         val fragment = wrapHtmlForOfflinePreview("<p>hi</p>", false, "#fff", "#000", "#00f", "#eee")
         assertTrue(fragment.startsWith("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\""))
         assertTrue(fragment.endsWith("<body>\n<p>hi</p>\n</body></html>"))
+
+        // Asked to run scripts, the page keeps its own, and the policy opens for inline script only.
+        val scripted = wrapHtmlForOfflinePreview(
+            "<meta http-equiv=\"refresh\" content=\"0;url=https://x\"><script>draw()</script>",
+            false,
+            "#fff",
+            "#000",
+            "#00f",
+            "#eee",
+            scripts = true,
+        )
+        assertTrue("content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; script-src 'unsafe-inline';\"" in scripted)
+        assertTrue(scripted.endsWith("<body>\n<script>draw()</script>\n</body></html>"))
+        assertFalse(scripted.contains("refresh"))
+        assertTrue(htmlHasScripts("<p><SCRIPT src=x>") && !htmlHasScripts("<p>scripted</p>"))
     }
 
     @Test
@@ -197,7 +212,7 @@ class DocRenderTest {
     @Test
     fun codeLinesNumberRealLinesAndWrapLongOnes() {
         assertEquals(
-            listOf(CodeLine(1, "a"), CodeLine(2, ""), CodeLine(3, "bcdef"), CodeLine(null, "gh"), CodeLine(4, "i")),
+            listOf(CodeLine(1, "a"), CodeLine(2, ""), CodeLine(3, "bcdef", split = true), CodeLine(null, "gh", split = true), CodeLine(4, "i")),
             codeLines("a\r\n\rbcdefgh\ni\n", maxLineChars = 5),
         )
         val wrapped = codeLines("x\n" + "y".repeat(25), maxLineChars = 10)

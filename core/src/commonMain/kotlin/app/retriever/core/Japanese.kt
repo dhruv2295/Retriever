@@ -1584,4 +1584,10 @@ internal object Japanese : Strings {
     override val copyDocument = "テキストをコピー"
 
     override val previewTruncated = "大きなファイルの先頭部分を表示しています"
+
+    override val wrapLines = "行を折り返す"
+
+    override val scriptsOff = "このページのスクリプトはオフです"
+
+    override val runScripts = "スクリプトを実行"
 }

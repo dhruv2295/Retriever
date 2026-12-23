@@ -1677,4 +1677,10 @@ internal object French : Strings {
     override val copyDocument = "Copier le texte"
 
     override val previewTruncated = "Affichage du début d’un fichier volumineux"
+
+    override val wrapLines = "Retour à la ligne automatique"
+
+    override val scriptsOff = "Les scripts de cette page sont désactivés"
+
+    override val runScripts = "Exécuter les scripts"
 }

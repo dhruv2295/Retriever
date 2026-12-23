@@ -116,6 +116,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -528,13 +529,13 @@ class QolShowcaseShotsTest {
         Scaffold(
             topBar = {
                 Column {
-                    ViewerTopBar(f.name, f.uri, stars, onBack = {}, extraActions = { DocActions(ui, reader) {} })
+                    ViewerTopBar(f.name, f.uri, stars, onBack = {}, switch = reader.wrapSwitch(ui), extraActions = { DocActions(ui, reader) {} })
                     if (reader.finding) {
                         FindField(reader.draft, onChange = { reader.draft = it }, placeholder = Words.strings.searchInDoc, onClose = reader::toggleFind)
                     }
                 }
             },
-        ) { padding -> DocContent(ui, padding, openWith = {}, onProcessNow = onProcessNow, rawMode = reader.rawMode, find = reader.find) }
+        ) { padding -> DocContent(ui, padding, openWith = {}, onProcessNow = onProcessNow, rawMode = reader.rawMode, find = reader.find, wrap = reader.wrap) }
     }
 
     private fun showDoc(name: String, ui: DocUi, dark: Boolean = false, onProcessNow: (() -> Unit)? = null) =
@@ -561,6 +562,25 @@ class QolShowcaseShotsTest {
     @Test fun jsonDark() {
         showDoc("config.json", DocUi.Rich(DocKind.JSON, JSON, truncated = false, query = ""), dark = true)
         rule.shot("qol_doc_json_dark")
+    }
+
+    /** A phone's bar has no room for Wrap lines: it is in the file menu, and folds the long line to the width. */
+    @Test fun wrapLinesIsInThePhoneMenu() {
+        val wide = "{\"note\":\"${"a long value that runs off a phone's screen ".repeat(6)}\"}"
+        showDoc("config.json", DocUi.Rich(DocKind.JSON, wide, truncated = false, query = ""))
+        val flip = {
+            rule.onNodeWithContentDescription(Words.strings.moreOptions).performClick()
+            rule.onNodeWithText(Words.strings.wrapLines).performClick()
+            rule.waitForIdle()
+        }
+        val lineHeight = { rule.onNodeWithText("note", substring = true).fetchSemanticsNode().size.height }
+        val oneLine = lineHeight()
+        flip()
+        try {
+            assertTrue(lineHeight() > oneLine)
+        } finally {
+            flip() // The choice holds from file to file, so the next test would start wrapped.
+        }
     }
 
     @Test fun processNow() {

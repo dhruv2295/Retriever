@@ -1675,4 +1675,10 @@ internal object German : Strings {
     override val copyDocument = "Text kopieren"
 
     override val previewTruncated = "Anfang einer großen Datei wird angezeigt"
+
+    override val wrapLines = "Zeilen umbrechen"
+
+    override val scriptsOff = "Skripte dieser Seite sind deaktiviert"
+
+    override val runScripts = "Skripte ausführen"
 }

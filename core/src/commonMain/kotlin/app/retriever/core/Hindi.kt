@@ -1656,4 +1656,10 @@ internal object Hindi : Strings {
     override val copyDocument = "टेक्स्ट कॉपी करें"
 
     override val previewTruncated = "बड़ी फ़ाइल का शुरुआती हिस्सा दिखाया जा रहा है"
+
+    override val wrapLines = "लाइनें रैप करें"
+
+    override val scriptsOff = "इस पेज की स्क्रिप्ट बंद हैं"
+
+    override val runScripts = "स्क्रिप्ट चलाएं"
 }

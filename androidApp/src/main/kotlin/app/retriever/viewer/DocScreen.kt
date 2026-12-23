@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.retriever.R
+import app.retriever.core.DocKind
 import app.retriever.core.Words
 import app.retriever.core.motion.MascotMood
 import app.retriever.nav.DocRoute
@@ -85,22 +86,37 @@ fun DocScreen(route: DocRoute, onBack: () -> Unit, replace: (Route) -> Unit, mod
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Column {
-                ViewerTopBar(route.name, route.uri, stars, onBack, pane = pane, extraActions = { DocActions(ui, reader, copy) })
+                ViewerTopBar(route.name, route.uri, stars, onBack, pane = pane, switch = reader.wrapSwitch(ui), extraActions = { DocActions(ui, reader, copy) })
                 if (reader.finding && docText(ui) != null) {
                     FindField(reader.draft, onChange = { reader.draft = it }, placeholder = Words.strings.searchInDoc, onClose = reader::toggleFind)
                 }
             }
         },
         bottomBar = { ViewerStepBar(route.uri, replace) },
-    ) { padding -> DocContent(ui, padding, openWith, onProcessNow = vm::processNow, rawMode = reader.rawMode, find = reader.find) }
+    ) { padding ->
+        DocContent(ui, padding, openWith, vm::processNow, reader.rawMode, reader.find, reader.wrap, reader.scripts, onRunScripts = { reader.scripts = true })
+    }
 }
 
-/** The reader's own controls, kept across rotation: formatted or raw, and Find with what is typed in it. */
+// ponytail: Wrap lines holds from file to file until the app restarts; a Prefs field if it should outlast that.
+private val wrapLines = mutableStateOf(false)
+
+/**
+ * The reader's own controls, kept across rotation: formatted or raw, Find with what is typed in it, and whether an HTML
+ * page's scripts run (asked for each time it is opened). Code lines wrap or not for every file alike.
+ */
 @Stable
-internal class DocReader(raw: MutableState<Boolean>, finding: MutableState<Boolean>, draft: MutableState<String>) {
+internal class DocReader(
+    raw: MutableState<Boolean>,
+    finding: MutableState<Boolean>,
+    draft: MutableState<String>,
+    scripts: MutableState<Boolean> = mutableStateOf(false),
+) {
     var rawMode by raw
     var finding by finding
     var draft by draft
+    var scripts by scripts
+    var wrap by wrapLines
 
     /** What Find searches for; empty while Find is closed. */
     val find: String get() = if (finding) draft.trim() else ""
@@ -108,6 +124,13 @@ internal class DocReader(raw: MutableState<Boolean>, finding: MutableState<Boole
     fun toggleFind() {
         finding = !finding
         if (!finding) draft = ""
+    }
+
+    /** Wrap lines, for the bar, while [ui] shows as code; null otherwise. */
+    fun wrapSwitch(ui: DocUi): BarSwitch? {
+        val kind = (ui as? DocUi.Rich)?.kind ?: return null
+        if (kind != DocKind.JSON && kind != DocKind.CODE && !(rawMode && kind.supportsRawToggle)) return null
+        return BarSwitch(Words.strings.wrapLines, R.drawable.ic_wrap_text, wrap) { wrap = !wrap }
     }
 }
 
@@ -117,7 +140,8 @@ internal fun rememberDocReader(uri: String): DocReader {
     val raw = rememberSaveable(uri) { mutableStateOf(false) }
     val finding = rememberSaveable(uri) { mutableStateOf(false) }
     val draft = rememberSaveable(uri) { mutableStateOf("") }
-    return remember(raw, finding, draft) { DocReader(raw, finding, draft) }
+    val scripts = rememberSaveable(uri) { mutableStateOf(false) }
+    return remember(raw, finding, draft, scripts) { DocReader(raw, finding, draft, scripts) }
 }
 
 /** The document's whole text, for Copy; null until there is some. */
@@ -147,7 +171,8 @@ internal fun RowScope.DocActions(ui: DocUi, reader: DocReader, onCopy: (String) 
 /**
  * [onProcessNow]: read the file next, offered first for a file still waiting; without it, opening elsewhere is.
  * [rawMode]: a rich document's source instead of its formatted view. [find]: Find's text, marked instead of the search
- * the file was opened from.
+ * the file was opened from. [wrap]: code lines fold to the width. [scripts]: an HTML page's scripts run, once
+ * [onRunScripts] asked.
  */
 @Composable
 internal fun DocContent(
@@ -157,6 +182,9 @@ internal fun DocContent(
     onProcessNow: (() -> Unit)? = null,
     rawMode: Boolean = false,
     find: String = "",
+    wrap: Boolean = false,
+    scripts: Boolean = false,
+    onRunScripts: () -> Unit = {},
 ) {
     when (ui) {
         DocUi.Loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -201,7 +229,9 @@ internal fun DocContent(
             )
         }
 
-        is DocUi.Rich -> Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) { RichDoc(ui, padding, rawMode, find) }
+        is DocUi.Rich -> Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+            RichDoc(ui, padding, rawMode, find, wrap, scripts, onRunScripts)
+        }
 
         is DocUi.Text -> Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) { IndexedText(ui, padding, find) }
     }
