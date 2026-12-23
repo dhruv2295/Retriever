@@ -35,6 +35,12 @@
             "value": "Retriever को खोज के लिए तैयार खोलता है।"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Apri Retriever pronto per la ricerca."
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
@@ -81,6 +87,12 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "खोज खोलें"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Apri la ricerca"
           }
         },
         "ja": {
@@ -131,6 +143,12 @@
             "value": "स्क्रीन"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Schermata"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
@@ -179,6 +197,12 @@
             "value": "खोजें"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cerca"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
@@ -225,6 +249,12 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "Retriever में खोजें"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cerca in Retriever"
           }
         },
         "ja": {

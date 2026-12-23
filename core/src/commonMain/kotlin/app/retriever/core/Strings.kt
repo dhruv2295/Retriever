@@ -1880,6 +1880,7 @@ enum class Language(val tag: String) {
     FR("fr"),
     JA("ja"),
     DE("de"),
+    IT("it"),
     ;
 
     val strings: Strings get() = when (this) {
@@ -1890,6 +1891,7 @@ enum class Language(val tag: String) {
         FR -> French
         JA -> Japanese
         DE -> German
+        IT -> Italian
     }
 
     companion object {

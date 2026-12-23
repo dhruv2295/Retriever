@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Machine-translated, awaiting native review. The app's own words are in core's it Strings table. -->
+<resources>
+    <string name="language">it</string>
+    <string name="shortcut_search_short">Cerca</string>
+    <string name="shortcut_search_long">Cerca nei tuoi file</string>
+    <string name="shortcut_starred">Preferiti</string>
+    <string name="search_in_retriever">Cerca in Retriever</string>
+    <string name="widget_search_hint">Cerca nei tuoi file…</string>
+    <string name="widget_description">Cerca foto, screenshot, documenti e video sul dispositivo</string>
+</resources>

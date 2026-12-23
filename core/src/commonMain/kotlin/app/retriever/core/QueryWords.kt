@@ -32,6 +32,7 @@ internal data class QueryWords(
             Language.PT_BR -> PT
             Language.DE -> DE
             Language.FR -> FR
+            Language.IT -> IT
         }
 
         private val TWO_DAYS_AGO = DateFilter.DaysAgo(2)
@@ -256,6 +257,40 @@ internal data class QueryWords(
             connectors = listOf("de", "du", "des", "en", "dans", "depuis", "le", "la", "les"),
             dayWords = listOf("jour", "jours"),
             agoBefore = listOf("il y a"),
+        )
+
+        // foto, video and screenshot are the same in the plural, so only the end of their phrase makes them a filter.
+        val IT = QueryWords(
+            kinds = mapOf(
+                Kind.SCREENSHOT to listOf("screenshot", "schermata", "schermate", "istantanea", "istantanee"),
+                Kind.PHOTO to listOf("foto", "fotografia", "fotografie", "immagine", "immagini"),
+                Kind.PDF to listOf("pdf"),
+                Kind.VIDEO to listOf("video", "filmato", "filmati"),
+                Kind.AUDIO to listOf("audio"),
+                Kind.DOC to listOf("documento", "documenti", "doc"),
+            ),
+            plural = listOf("schermate", "istantanee", "fotografie", "immagini", "filmati", "documenti"),
+            kindTails = listOf("schermo", "dello schermo"),
+            single = mapOf(
+                "oggi" to DateFilter.Today,
+                "ieri" to DateFilter.Yesterday,
+                "altroieri" to TWO_DAYS_AGO,
+                "quest'anno" to DateFilter.Period(PeriodUnit.YEAR, last = false),
+            ),
+            thisWords = listOf("questo", "questa"),
+            last = listOf("scorso", "scorsa", "ultimo", "ultima", "passato", "passata", "precedente"),
+            units = mapOf(PeriodUnit.WEEK to listOf("settimana"), PeriodUnit.MONTH to listOf("mese"), PeriodUnit.YEAR to listOf("anno")),
+            months = listOf(
+                listOf("gennaio"), listOf("febbraio"), listOf("marzo"), listOf("aprile"), listOf("maggio"), listOf("giugno"), listOf("luglio"),
+                listOf("agosto"), listOf("settembre"), listOf("ottobre"), listOf("novembre"), listOf("dicembre"),
+            ),
+            weekdays = listOf("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica").map(::listOf),
+            connectors = listOf(
+                "di", "del", "della", "dello", "dei", "delle", "da", "dal", "dalla", "in", "nel", "nella", "a", "ad", "il", "la", "le",
+            ),
+            fillers = listOf("di", "del"),
+            dayWords = listOf("giorno", "giorni"),
+            agoAfter = listOf("fa"),
         )
     }
 }

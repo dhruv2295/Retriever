@@ -35,6 +35,12 @@
             "value": "${applicationName} में ऐसी ही फ़ोटो ढूंढें"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Trova foto simili in ${applicationName}"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
@@ -81,6 +87,12 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "${applicationName} में खोजें"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cerca in ${applicationName}"
           }
         },
         "ja": {

@@ -211,6 +211,26 @@ class QueryParserTest {
         assertEquals("hier", parse("hier", de).text, "German hier is here, not yesterday")
     }
 
+    @Test fun italian() {
+        val it = Language.IT
+        // Italian joins its prepositions to the date: "dell'anno", "nell'ultimo", "dell'8".
+        val dates = mapOf(
+            "foto dell'anno scorso" to DateFilter.Period(PeriodUnit.YEAR, last = true),
+            "foto dell’ultimo mese" to DateFilter.Period(PeriodUnit.MONTH, last = true),
+            "foto di quest'anno" to DateFilter.Period(PeriodUnit.YEAR, last = false),
+            "foto dell'altro ieri" to DateFilter.DaysAgo(2),
+            "foto di 3 giorni fa" to DateFilter.DaysAgo(3),
+            "foto dell'8 marzo" to DateFilter.Day(8, 3, null),
+            "foto di domenica scorsa" to DateFilter.Weekday(6, Which.LAST),
+            "foto di gennaio" to DateFilter.Month(1, null),
+        )
+        for ((q, date) in dates) parse(q, it).let { p -> assertEquals(Triple(setOf(Kind.PHOTO), date, ""), Triple(p.kinds, p.date, p.text), q) }
+        assertEquals("bolletta", parse("documenti bolletta", it).text)
+        assertEquals("foto tessera", parse("foto tessera", it).text)
+        assertNull(parse("ieri", Language.EN).from, "Italian words only with Italian")
+        assertEquals("Nessuna foto dell’anno scorso con Asha", it.strings.noneFound(listOf(Kind.PHOTO), listOf("Asha"), dates.values.first()))
+    }
+
     @Test fun french() {
         val fr = Language.FR
         for (q in listOf("l'année dernière", "l’année dernière")) assertEquals(parse("last year").from, parse(q, fr).from, q)

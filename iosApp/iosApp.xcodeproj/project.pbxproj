@@ -327,6 +327,7 @@
 				"pt-BR",
 				de,
 				fr,
+				it,
 				ja,
 			);
 			mainGroup = 8D650CDCE1AA121DCD77411F;

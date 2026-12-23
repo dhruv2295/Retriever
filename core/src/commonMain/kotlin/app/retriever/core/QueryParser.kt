@@ -61,7 +61,7 @@ enum class Which { BARE, THIS, LAST }
 /**
  * Rule-based, pure and allocation-light: kind words become filters, date phrases become a range, both leave the text.
  * English, Hindi and Japanese words are always understood (their scripts can't be mistaken for each other); Spanish,
- * Portuguese, German and French only with English when they are the app's language, as their words collide ("hier" is
+ * Portuguese, German, French and Italian only with English when they are the app's language, as their words collide ("hier" is
  * French for yesterday and German for here). ponytail: word lists per language, a new language needs its own.
  */
 object QueryParser {
@@ -151,6 +151,8 @@ object QueryParser {
         val c = w.getOrNull(i + 2)
         v.single[a]?.let { return Hit(1, it) }
         if (a == "day" && b == "before" && c == "yesterday") return Hit(3, DateFilter.DaysAgo(2))
+        // "l'altro ieri", "dell'altro ieri": without this it would read as yesterday.
+        if (b == "ieri" && a.endsWith("altro") && b in v.single) return Hit(2, DateFilter.DaysAgo(2))
         // "this week", "last friday", and the other way round: "semana pasada", "la semaine dernière", "lundi dernier".
         if (b != null) {
             val (last, thing) = when {
@@ -280,7 +282,7 @@ object QueryParser {
     private fun explicit(y: Int, m: Int, d: Int): Hit? = if (m in 1..12 && d in 1..daysIn(y, m)) Hit(1, DateFilter.Day(d, m, y)) else null
 
     /**
-     * The query's words, folded (lowercase, no Latin accents, a French elided article dropped: "l'année" is "annee").
+     * The query's words, folded (lowercase, no Latin accents, an elided article dropped: "l'année" is "annee", "dell'8" is "8").
      * A run of Japanese is cut where a known word starts or ends, never rewritten: the pieces of one word join again in [parse].
      */
     private fun tokens(text: String, v: Vocab): List<Token> = text.trim().split(WS).filter { it.isNotEmpty() }.withIndex().flatMap { (n, word) ->
@@ -293,7 +295,7 @@ object QueryParser {
             .trim { c -> !c.isLetterOrDigit() && c != '\'' && c.category != CharCategory.NON_SPACING_MARK && c.category != CharCategory.COMBINING_SPACING_MARK }
             .trim('\'')
         val elided = ELISION.matchEntire(k)?.groupValues?.get(1)
-        return if (elided != null && elided in v.words) elided else k
+        return if (elided != null && (elided in v.words || elided.all(Char::isDigit))) elided else k
     }
 
     private fun isJapanese(c: Char) = c in '぀'..'ヿ' || c in '一'..'鿿'
@@ -367,7 +369,7 @@ object QueryParser {
 
     private fun daysIn(y: Int, m: Int) = (monthStart(y, m + 1) - monthStart(y, m)).toInt()
 
-    private val ELISION = Regex("(?:l|d|qu)'(.+)")
+    private val ELISION = Regex("(?:l|d|qu|dell|nell|dall|all)'(.+)")
     private val PARTICLES = setOf('の', 'に', 'で', 'は', 'を', 'と', 'も')
     private val JA_DATE = Regex("(?:(\\d{4})年)?(?:(\\d{1,2})月)?(?:(\\d{1,2})日)?")
     private val JA_DATE_PREFIX = Regex("^(?:\\d{4}年(?:\\d{1,2}月(?:\\d{1,2}日)?)?|\\d{1,2}月(?:\\d{1,2}日)?|\\d+日前)")
@@ -415,7 +417,7 @@ object QueryParser {
                     kinds, set { it.plural }, tails, single, set { it.thisWords }, set { it.last }, units, months, weekdays,
                     set { it.connectors }, set { it.postpositions }, set { it.fillers }, set { it.dayWords }, set { it.agoAfter },
                     lists.flatMap { it.agoBefore }.map { b -> b.split(' ').map(::f) }, japanese,
-                    kinds.keys + single.keys + units.keys + months.keys + weekdays.keys,
+                    kinds.keys + single.keys + units.keys + months.keys + weekdays.keys + set { it.last },
                 )
             }
         }

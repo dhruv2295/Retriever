@@ -35,6 +35,12 @@
             "value": "ऐसी ही फ़ोटो ढूंढें"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Trova foto simili"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
@@ -81,6 +87,12 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "Retriever में इस जैसी दिखने वाली फ़ोटो ढूंढें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Trova in Retriever le foto simili a questa."
           }
         },
         "ja": {
@@ -131,6 +143,12 @@
             "value": "खोज खोलें"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Apri la ricerca"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
@@ -177,6 +195,12 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "फ़ोटो"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Foto"
           }
         },
         "ja": {
@@ -227,6 +251,12 @@
             "value": "स्क्रीन"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Schermata"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
@@ -273,6 +303,12 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "खोजें"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cerca"
           }
         },
         "ja": {
@@ -323,6 +359,12 @@
             "value": "Retriever में खोजें"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cerca in Retriever"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
@@ -371,6 +413,12 @@
             "value": "क्या खोजें"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cerca"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
@@ -417,6 +465,12 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "अपनी फ़ाइलें और फ़ोटो उनके अंदर की चीज़ों से खोजें."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cerca i tuoi file e le tue foto in base al contenuto."
           }
         },
         "ja": {

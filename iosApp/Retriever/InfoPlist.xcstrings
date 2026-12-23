@@ -35,6 +35,12 @@
             "value": "खोजें"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cerca"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
@@ -83,6 +89,12 @@
             "value": "स्टार वाली फ़ाइलें"
           }
         },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Preferiti"
+          }
+        },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
@@ -129,6 +141,12 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "Retriever इस iPhone पर आपकी फ़ोटो प्रोसेस करता है, ताकि आप उन्हें उनमें दिख रही चीज़ों से ढूंढ सकें. कुछ भी आपके iPhone से बाहर नहीं जाता."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Retriever elabora le tue foto su questo iPhone così puoi trovarle da ciò che contengono. Nulla lascia il tuo iPhone."
           }
         },
         "ja": {
