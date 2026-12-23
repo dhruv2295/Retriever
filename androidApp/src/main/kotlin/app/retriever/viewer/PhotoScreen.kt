@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -140,6 +141,16 @@ internal suspend fun photoText(retriever: Retriever?, uri: String): String? = tr
     null
 }
 
+/**
+ * The pager over [items], opened at [uri]. The page swiped to is saved but the list is not, so the list is part of the
+ * saved page's key: a restore without that list opens at [uri] instead of at a page of another list.
+ */
+@Composable
+internal fun rememberPhotoPager(items: List<PhotoItem>, uri: String): PagerState {
+    val list = remember(items) { items.map { it.uri } }
+    return key(list) { rememberPagerState(list.indexOf(uri).coerceAtLeast(0)) { list.size } }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhotoScreen(
@@ -155,7 +166,7 @@ fun PhotoScreen(
     val snackbar = remember { SnackbarHostState() }
     StarFailureEffect(stars, snackbar)
     val items = remember(route.uri) { queue.itemsFor(route) }
-    val pager = rememberPagerState(items.indexOfFirst { it.uri == route.uri }.coerceAtLeast(0)) { items.size }
+    val pager = rememberPhotoPager(items, route.uri)
     val current = items[pager.currentPage]
     val settledId = "photo:${route.origin}:${items[pager.settledPage].uri}"
     LaunchedEffect(settledId) { morph?.page(route.toString(), settledId) }

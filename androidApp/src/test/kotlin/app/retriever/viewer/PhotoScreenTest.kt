@@ -2,9 +2,11 @@ package app.retriever.viewer
 
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -134,5 +136,30 @@ class PhotoScreenTest {
         val queue = ViewerQueue()
         val route = PhotoRoute("file:///missing/9.jpg", "x.jpg", "image/jpeg")
         assertEquals(listOf(PhotoItem(route.uri, route.name, route.mime)), queue.itemsFor(route))
+    }
+
+    /** Android restores the page swiped to, but the list lives in memory only: the photo alone has no page 3. */
+    @Test fun thePageSwipedToIsKeptWithItsListAndForgottenWithoutIt() {
+        val route = PhotoRoute(files[1].uri, files[1].name, files[1].mime)
+        val queue = ViewerQueue().apply { set(files) }
+        lateinit var pager: PagerState
+        lateinit var current: PhotoItem
+        val restore = StateRestorationTester(rule)
+        restore.setContent {
+            ShotTheme(false) {
+                val items = remember { queue.itemsFor(route) }
+                pager = rememberPhotoPager(items, route.uri)
+                current = items[pager.currentPage]
+                PhotoPager(items, pager, onTap = {}, onDismiss = null) {}
+            }
+        }
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        restore.emulateSavedInstanceStateRestore()
+        assertEquals(files[2].uri, current.uri)
+        queue.set(emptyList())
+        restore.emulateSavedInstanceStateRestore()
+        assertEquals(route.uri, current.uri)
+        assertEquals(1, pager.pageCount)
     }
 }
