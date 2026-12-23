@@ -686,7 +686,8 @@ struct LinesPane: View {
                                 .accessibilityHidden(true)
                             Text(
                                 RichDoc.mark(
-                                    tint && !line.split ? RichDoc.tinted(line.text, json: json) : AttributedString(line.text.isEmpty ? " " : line.text), terms: terms,
+                                    tint && !line.split ? RichDoc.tinted(line.text, json: json) : AttributedString(line.text.isEmpty ? " " : line.text),
+                                    terms: terms,
                                     active: active == i)
                             )
                             .fixedSize(horizontal: !wrap, vertical: true)
